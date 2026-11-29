@@ -11831,14 +11831,48 @@ mod tests {
         assert!(green_dark.near_status_hue);
     }
 
+    #[derive(Clone, Copy)]
+    struct MeshTri {
+        pts: [Pos2; 3],
+        cols: [Color32; 3],
+    }
+
+    fn collect_mesh_triangles(clipped: &[egui::ClippedPrimitive], ppp: f32) -> Vec<MeshTri> {
+        let mut out = Vec::new();
+        for cp in clipped {
+            if let egui::epaint::Primitive::Mesh(mesh) = &cp.primitive {
+                for tri in mesh.indices.chunks_exact(3) {
+                    let v0 = mesh.vertices[tri[0] as usize];
+                    let v1 = mesh.vertices[tri[1] as usize];
+                    let v2 = mesh.vertices[tri[2] as usize];
+                    out.push(MeshTri {
+                        pts: [v0.pos * ppp, v1.pos * ppp, v2.pos * ppp],
+                        cols: [v0.color, v1.color, v2.color],
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    fn point_in_tri(p: Pos2, pts: [Pos2; 3]) -> bool {
+        let sign = |a: Pos2, b: Pos2, c: Pos2| -> f32 {
+            (a.x - c.x) * (b.y - c.y) - (b.x - c.x) * (a.y - c.y)
+        };
+        let d1 = sign(p, pts[0], pts[1]);
+        let d2 = sign(p, pts[1], pts[2]);
+        let d3 = sign(p, pts[2], pts[0]);
+        let has_neg = d1 < -1e-4 || d2 < -1e-4 || d3 < -1e-4;
+        let has_pos = d1 > 1e-4 || d2 > 1e-4 || d3 > 1e-4;
+        !(has_neg && has_pos)
+    }
+
     #[test]
-    fn rounded_corners_emit_antialiased_intermediate_coverage_across_dpi_scales() {
+    fn rounded_corners_emit_feathered_aa_mesh_across_dpi_scales() {
         let pal = ThemePalette::for_mode(ThemeMode::Dark);
         for ppp in [1.0_f32, 1.25, 1.5] {
             let ctx = egui::Context::default();
             configure_fonts_and_theme(&ctx, ThemeMode::Dark);
-            let w = (220.0 * ppp).round() as usize;
-            let h = (140.0 * ppp).round() as usize;
             let mut raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(220.0, 140.0))),
                 ..Default::default()
@@ -11864,34 +11898,29 @@ mod tests {
                         );
                     });
             });
-            let mut painter = crate::sw_painter::SoftwarePainter::new();
-            painter.apply_textures(&out.textures_delta);
             let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
-            painter.paint_and_blit(
-                std::ptr::null_mut(),
-                w,
-                h,
-                out.pixels_per_point,
-                &clipped,
-                crate::theme::CLEAR_BG_DARK_RGB,
-                None,
+            let tris = collect_mesh_triangles(&clipped, ppp);
+            let corner_rect = Rect::from_min_max(
+                Pos2::new(box_rect_out.min.x * ppp - 2.0, box_rect_out.min.y * ppp - 2.0),
+                Pos2::new(
+                    (box_rect_out.min.x + RADIUS_PILL) * ppp + 2.0,
+                    (box_rect_out.min.y + RADIUS_PILL) * ppp + 2.0,
+                ),
             );
-            let fb = painter.backbuffer_pixels();
-            let px0 = (box_rect_out.min.x * ppp).round() as usize;
-            let py0 = (box_rect_out.min.y * ppp).round() as usize;
-            let corner_sz = (RADIUS_PILL * ppp).ceil() as usize + 2;
-            let mut intermediate_corner_px = 0usize;
-            for py in py0..(py0 + corner_sz).min(h) {
-                for px in px0..(px0 + corner_sz).min(w) {
-                    let b = fb[py * w + px] & 0xFF;
-                    if b > pal.accent_soft_fill.b() as u32 && b < pal.accent_border.b() as u32 {
-                        intermediate_corner_px += 1;
-                    }
+            let mut feathered_border_tris = 0usize;
+            for t in &tris {
+                if !t.pts.iter().any(|p| corner_rect.contains(*p)) {
+                    continue;
+                }
+                let has_border = t.cols.iter().any(|&c| c == pal.accent_border);
+                let has_feather = t.cols.iter().any(|c| c.a() < 255);
+                if has_border && has_feather {
+                    feathered_border_tris += 1;
                 }
             }
             assert!(
-                intermediate_corner_px > 0,
-                "expected anti-aliased intermediate coverage in corner at ppp={ppp}"
+                feathered_border_tris > 0,
+                "expected feathered anti-aliased corner triangles in mesh at ppp={ppp}"
             );
         }
     }
@@ -13040,14 +13069,12 @@ mod tests {
     }
 
     #[test]
-    fn ledger_size_bar_renders_proportional_widths_and_uniform_4px_thickness() {
+    fn ledger_size_bar_mesh_has_proportional_widths_and_uniform_4px_thickness() {
         assert_eq!(PROP_BAR_H, 4.0);
         let pal = ThemePalette::for_mode(ThemeMode::Dark);
         let row_surface = pal.panel;
         let track_col = lerp_color(row_surface, pal.border, 0.55);
-        let pack = |c: Color32| ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | (c.b() as u32);
-        let fill_rgb = pack(pal.accent_line);
-        let track_rgb = pack(track_col);
+        let fill_col = pal.accent_line;
 
         let ctx = egui::Context::default();
         configure_fonts_and_theme(&ctx, ThemeMode::Dark);
@@ -13096,74 +13123,72 @@ mod tests {
                 });
         });
 
-        let mut painter = crate::sw_painter::SoftwarePainter::new();
-        painter.apply_textures(&out.textures_delta);
         let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
-        painter.paint_and_blit(
-            std::ptr::null_mut(),
-            w,
-            h,
-            out.pixels_per_point,
-            &clipped,
-            crate::theme::CLEAR_BG_DARK_RGB,
-            None,
-        );
-        let fb = painter.backbuffer_pixels();
+        let tris = collect_mesh_triangles(&clipped, 1.0);
+
+        let bounds_for_band = |target_col: Color32, y_band_min: f32, y_band_max: f32| -> Option<Rect> {
+            let mut r = Rect::NOTHING;
+            for t in &tris {
+                if !t.cols.iter().all(|&c| c == target_col) {
+                    continue;
+                }
+                let cy = (t.pts[0].y + t.pts[1].y + t.pts[2].y) / 3.0;
+                if cy >= y_band_min && cy <= y_band_max {
+                    for &p in &t.pts {
+                        r.extend_with(p);
+                    }
+                }
+            }
+            if r.is_positive() { Some(r) } else { None }
+        };
 
         for &(val, y0, expected_fill_w) in cases {
-            for x in x0..(x0 + expected_fill_w) {
-                for dy in 0..4usize {
-                    let px = fb[(y0 + dy) * w + x];
-                    assert_eq!(
-                        px, fill_rgb,
-                        "expected uniform 4px fill at x={x}, dy={dy} for val={val}"
-                    );
-                }
-            }
-            for x in (x0 + expected_fill_w)..(x0 + track_w) {
-                for dy in 0..4usize {
-                    let px = fb[(y0 + dy) * w + x];
-                    assert_eq!(
-                        px, track_rgb,
-                        "expected pure track colour at x={x}, dy={dy} for val={val}"
-                    );
-                }
-            }
-            for x in x0..(x0 + track_w) {
-                assert_ne!(
-                    fb[(y0 - 1) * w + x],
-                    fill_rgb,
-                    "unexpected fill bleed above track at x={x} for val={val}"
+            let y_lo = y0 as f32 - 2.0;
+            let y_hi = y0 as f32 + 6.0;
+            let track_bounds = bounds_for_band(track_col, y_lo, y_hi)
+                .unwrap_or_else(|| panic!("missing track mesh for val={val}"));
+            assert!((track_bounds.min.x - x0 as f32).abs() < 0.01);
+            assert!((track_bounds.max.x - (x0 + track_w) as f32).abs() < 0.01);
+            assert!((track_bounds.min.y - y0 as f32).abs() < 0.01);
+            assert!((track_bounds.max.y - (y0 + 4) as f32).abs() < 0.01);
+
+            let fill_bounds = bounds_for_band(fill_col, y_lo, y_hi);
+            if expected_fill_w == 0 {
+                assert!(
+                    fill_bounds.is_none(),
+                    "expected zero fill triangles for val={val}"
                 );
-                assert_ne!(
-                    fb[(y0 + 4) * w + x],
-                    fill_rgb,
-                    "unexpected fill bleed below track at x={x} for val={val}"
+            } else {
+                let fb = fill_bounds
+                    .unwrap_or_else(|| panic!("missing fill mesh for val={val}"));
+                assert!(
+                    (fb.min.x - x0 as f32).abs() < 0.01
+                        && (fb.max.x - (x0 + expected_fill_w) as f32).abs() < 0.01,
+                    "unexpected fill width for val={val}: got [{}, {}], expected [{x0}, {}]",
+                    fb.min.x,
+                    fb.max.x,
+                    x0 + expected_fill_w
+                );
+                assert!(
+                    (fb.min.y - y0 as f32).abs() < 0.01
+                        && (fb.max.y - (y0 + 4) as f32).abs() < 0.01,
+                    "expected uniform 4px thickness for val={val}: got y=[{}, {}]",
+                    fb.min.y,
+                    fb.max.y
                 );
             }
         }
     }
 
     #[test]
-    fn pod_border_renders_as_single_crisp_line_in_light_and_dark_modes() {
-        let pack = |c: Color32| ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | (c.b() as u32);
+    fn pod_border_mesh_is_single_1px_line_with_pinhole_free_corners_in_light_and_dark_modes() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let pal = ThemePalette::for_mode(mode);
-            let bg_rgb = pack(pal.bg);
-            let panel_rgb = pack(pal.panel);
-            let border_rgb = pack(pal.border);
-            let clear_rgb = match mode {
-                ThemeMode::Light => crate::theme::CLEAR_BG_LIGHT_RGB,
-                ThemeMode::Dark => crate::theme::CLEAR_BG_DARK_RGB,
-            };
-
             for ppp in [1.0_f32, 1.25, 1.5] {
                 let ctx = egui::Context::default();
                 configure_fonts_and_theme(&ctx, mode);
                 let logical_w = 240.0_f32;
                 let logical_h = 180.0_f32;
-                let phys_w = (logical_w * ppp).round() as usize;
-                let phys_h = (logical_h * ppp).round() as usize;
                 let mut raw = RawInput {
                     screen_rect: Some(Rect::from_min_size(
                         Pos2::ZERO,
@@ -13216,101 +13241,93 @@ mod tests {
                         });
                 });
 
-                let mut painter = crate::sw_painter::SoftwarePainter::new();
-                painter.apply_textures(&out.textures_delta);
                 let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
-                painter.paint_and_blit(
-                    std::ptr::null_mut(),
-                    phys_w,
-                    phys_h,
-                    out.pixels_per_point,
-                    &clipped,
-                    clear_rgb,
-                    None,
-                );
-                let fb = painter.backbuffer_pixels();
+                let tris = collect_mesh_triangles(&clipped, ppp);
 
-                let px0 = (pod_rect_out.min.x * ppp).round() as usize;
-                let py0 = (pod_rect_out.min.y * ppp).round() as usize;
-                let px1 = (pod_rect_out.max.x * ppp).round() as usize;
-                let py1 = (pod_rect_out.max.y * ppp).round() as usize;
-                let mid_x = (px0 + px1) / 2;
-                let mid_y = (py0 + py1) / 2;
+                let is_solid_color_at = |x: f32, y: f32, col: Color32| -> bool {
+                    let p = Pos2::new(x, y);
+                    tris.iter()
+                        .any(|t| t.cols.iter().all(|&c| c == col) && point_in_tri(p, t.pts))
+                };
 
-                // Pod straight edges: bg -> single 1px border -> panel (no secondary offset line)
-                assert_eq!(fb[(py0 - 2) * phys_w + mid_x], bg_rgb, "top -2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py0 - 1) * phys_w + mid_x], bg_rgb, "top -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[py0 * phys_w + mid_x], border_rgb, "top 0 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py0 + 1) * phys_w + mid_x], panel_rgb, "top +1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py0 + 2) * phys_w + mid_x], panel_rgb, "top +2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py0 + 3) * phys_w + mid_x], panel_rgb, "top +3 ({mode:?} ppp={ppp})");
+                let px0 = (pod_rect_out.min.x * ppp).round();
+                let py0 = (pod_rect_out.min.y * ppp).round();
+                let px1 = (pod_rect_out.max.x * ppp).round();
+                let py1 = (pod_rect_out.max.y * ppp).round();
+                let mid_x = (px0 + px1) * 0.5;
+                let mid_y = (py0 + py1) * 0.5;
 
-                assert_eq!(fb[(py1 - 4) * phys_w + mid_x], panel_rgb, "bot -4 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py1 - 3) * phys_w + mid_x], panel_rgb, "bot -3 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py1 - 2) * phys_w + mid_x], panel_rgb, "bot -2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py1 - 1) * phys_w + mid_x], border_rgb, "bot -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[py1 * phys_w + mid_x], bg_rgb, "bot 0 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(py1 + 1) * phys_w + mid_x], bg_rgb, "bot +1 ({mode:?} ppp={ppp})");
+                // Pod straight edges: exterior (no border/panel) -> 1px border -> panel interior
+                assert!(!is_solid_color_at(mid_x, py0 - 0.5, pal.border), "top -0.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(mid_x, py0 + 0.5, pal.border), "top +0.5 border ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(mid_x, py0 + 1.5, pal.border), "top +1.5 border bleed ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(mid_x, py0 + 1.5, pal.panel), "top +1.5 panel ({mode:?} ppp={ppp})");
 
-                assert_eq!(fb[mid_y * phys_w + (px0 - 2)], bg_rgb, "left -2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px0 - 1)], bg_rgb, "left -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + px0], border_rgb, "left 0 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px0 + 1)], panel_rgb, "left +1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px0 + 2)], panel_rgb, "left +2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px0 + 3)], panel_rgb, "left +3 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(mid_x, py1 + 0.5, pal.border), "bot +0.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(mid_x, py1 - 0.5, pal.border), "bot -0.5 border ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(mid_x, py1 - 1.5, pal.border), "bot -1.5 border bleed ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(mid_x, py1 - 1.5, pal.panel), "bot -1.5 panel ({mode:?} ppp={ppp})");
 
-                assert_eq!(fb[mid_y * phys_w + (px1 - 4)], panel_rgb, "right -4 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px1 - 3)], panel_rgb, "right -3 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px1 - 2)], panel_rgb, "right -2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px1 - 1)], border_rgb, "right -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + px1], bg_rgb, "right 0 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[mid_y * phys_w + (px1 + 1)], bg_rgb, "right +1 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(px0 - 0.5, mid_y, pal.border), "left -0.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(px0 + 0.5, mid_y, pal.border), "left +0.5 border ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(px0 + 1.5, mid_y, pal.border), "left +1.5 border bleed ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(px0 + 1.5, mid_y, pal.panel), "left +1.5 panel ({mode:?} ppp={ppp})");
 
-                // Pod 4 rounded corners: zero background pinhole leaks inside the corner radius
+                assert!(!is_solid_color_at(px1 + 0.5, mid_y, pal.border), "right +0.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(px1 - 0.5, mid_y, pal.border), "right -0.5 border ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(px1 - 1.5, mid_y, pal.border), "right -1.5 border bleed ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(px1 - 1.5, mid_y, pal.panel), "right -1.5 panel ({mode:?} ppp={ppp})");
+
+                // Pod 4 rounded corners: every interior pixel center inside the corner arc is covered by solid panel or border mesh (zero pinhole gaps)
                 let r_px = snap_scalar_to_px(RADIUS_PANEL, ppp) * ppp;
                 let inner_r_sq = (r_px - 2.0).max(1.0).powi(2);
+                let px0_u = px0 as usize;
+                let py0_u = py0 as usize;
+                let px1_u = px1 as usize;
+                let py1_u = py1 as usize;
                 let corners = [
-                    ("TL", px0 as f32 + r_px, py0 as f32 + r_px, px0, px0 + r_px.ceil() as usize, py0, py0 + r_px.ceil() as usize),
-                    ("TR", px1 as f32 - r_px, py0 as f32 + r_px, px1 - r_px.ceil() as usize, px1, py0, py0 + r_px.ceil() as usize),
-                    ("BL", px0 as f32 + r_px, py1 as f32 - r_px, px0, px0 + r_px.ceil() as usize, py1 - r_px.ceil() as usize, py1),
-                    ("BR", px1 as f32 - r_px, py1 as f32 - r_px, px1 - r_px.ceil() as usize, px1, py1 - r_px.ceil() as usize, py1),
+                    ("TL", px0 + r_px, py0 + r_px, px0_u, px0_u + r_px.ceil() as usize, py0_u, py0_u + r_px.ceil() as usize),
+                    ("TR", px1 - r_px, py0 + r_px, px1_u - r_px.ceil() as usize, px1_u, py0_u, py0_u + r_px.ceil() as usize),
+                    ("BL", px0 + r_px, py1 - r_px, px0_u, px0_u + r_px.ceil() as usize, py1_u - r_px.ceil() as usize, py1_u),
+                    ("BR", px1 - r_px, py1 - r_px, px1_u - r_px.ceil() as usize, px1_u, py1_u - r_px.ceil() as usize, py1_u),
                 ];
                 for (cname, cx, cy, x_lo, x_hi, y_lo, y_hi) in corners {
                     for py in y_lo..y_hi {
                         for px in x_lo..x_hi {
-                            let dx = (px as f32 + 0.5) - cx;
-                            let dy = (py as f32 + 0.5) - cy;
+                            let sx = px as f32 + 0.5;
+                            let sy = py as f32 + 0.5;
+                            let dx = sx - cx;
+                            let dy = sy - cy;
                             if dx * dx + dy * dy <= inner_r_sq {
-                                assert_ne!(
-                                    fb[py * phys_w + px],
-                                    bg_rgb,
-                                    "corner pinhole leak at {cname} ({px}, {py}) ({mode:?} ppp={ppp})"
+                                assert!(
+                                    is_solid_color_at(sx, sy, pal.panel) || is_solid_color_at(sx, sy, pal.border),
+                                    "corner pinhole gap in mesh at {cname} ({px}, {py}) ({mode:?} ppp={ppp})"
                                 );
                             }
                         }
                     }
                 }
 
-                // Masthead-style transparent button: bg -> single 1px border -> bg (no secondary line)
-                let bx0 = (btn_rect_out.min.x * ppp).round() as usize;
-                let by0 = (btn_rect_out.min.y * ppp).round() as usize;
-                let bx1 = (btn_rect_out.max.x * ppp).round() as usize;
-                let by1 = (btn_rect_out.max.y * ppp).round() as usize;
-                let b_mid_x = (bx0 + bx1) / 2;
-                let b_mid_y = (by0 + by1) / 2;
-                assert_eq!(fb[(by0 - 1) * phys_w + b_mid_x], bg_rgb, "btn top -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[by0 * phys_w + b_mid_x], border_rgb, "btn top 0 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(by0 + 1) * phys_w + b_mid_x], bg_rgb, "btn top +1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(by0 + 2) * phys_w + b_mid_x], bg_rgb, "btn top +2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(by1 - 2) * phys_w + b_mid_x], bg_rgb, "btn bot -2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[(by1 - 1) * phys_w + b_mid_x], border_rgb, "btn bot -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[by1 * phys_w + b_mid_x], bg_rgb, "btn bot 0 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[b_mid_y * phys_w + (bx0 - 1)], bg_rgb, "btn left -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[b_mid_y * phys_w + bx0], border_rgb, "btn left 0 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[b_mid_y * phys_w + (bx0 + 1)], bg_rgb, "btn left +1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[b_mid_y * phys_w + (bx1 - 2)], bg_rgb, "btn right -2 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[b_mid_y * phys_w + (bx1 - 1)], border_rgb, "btn right -1 ({mode:?} ppp={ppp})");
-                assert_eq!(fb[b_mid_y * phys_w + bx1], bg_rgb, "btn right 0 ({mode:?} ppp={ppp})");
+                // Masthead-style transparent button: single 1px border line, transparent interior
+                let bx0 = (btn_rect_out.min.x * ppp).round();
+                let by0 = (btn_rect_out.min.y * ppp).round();
+                let bx1 = (btn_rect_out.max.x * ppp).round();
+                let by1 = (btn_rect_out.max.y * ppp).round();
+                let b_mid_x = (bx0 + bx1) * 0.5;
+                let b_mid_y = (by0 + by1) * 0.5;
+                assert!(!is_solid_color_at(b_mid_x, by0 - 0.5, pal.border), "btn top -0.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(b_mid_x, by0 + 0.5, pal.border), "btn top +0.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(b_mid_x, by0 + 1.5, pal.border), "btn top +1.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(b_mid_x, by1 - 0.5, pal.border), "btn bot -0.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(b_mid_x, by1 - 1.5, pal.border), "btn bot -1.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(b_mid_x, by1 + 0.5, pal.border), "btn bot +0.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(bx0 - 0.5, b_mid_y, pal.border), "btn left -0.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(bx0 + 0.5, b_mid_y, pal.border), "btn left +0.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(bx0 + 1.5, b_mid_y, pal.border), "btn left +1.5 ({mode:?} ppp={ppp})");
+                assert!(is_solid_color_at(bx1 - 0.5, b_mid_y, pal.border), "btn right -0.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(bx1 - 1.5, b_mid_y, pal.border), "btn right -1.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(bx1 + 0.5, b_mid_y, pal.border), "btn right +0.5 ({mode:?} ppp={ppp})");
+                assert!(!is_solid_color_at(b_mid_x, b_mid_y, pal.panel), "btn interior should be transparent ({mode:?} ppp={ppp})");
             }
         }
     }

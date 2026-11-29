@@ -1,11 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+#[used]
+pub static NvOptimusEnablement: u32 = 0;
+
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+#[used]
+pub static AmdPowerXpressRequestHighPerformance: i32 = 0;
+
 mod family;
+mod gpu_renderer;
 mod list_query;
 mod logo;
 mod logo_png;
 mod png;
-mod sw_painter;
 mod theme;
 mod ui;
 mod unattributed_assist;
@@ -31,13 +41,14 @@ use y_platform_windows::paths::{enumerate_fixed_drives, get_windows_directory};
 use y_platform_windows::query_process_memory_bytes;
 use y_platform_windows::scanner::{execute_scan_with_history, execute_scan_with_progress};
 
+use crate::gpu_renderer::{GpuAdapterSummary, GpuOffscreenRenderer};
 use crate::png::save_bgra_u32_as_png;
-use crate::sw_painter::SoftwarePainter;
 use crate::ui::{
     ActiveView, StorageUiState, configure_fonts_and_theme_with, draw_app_ui,
 };
 use crate::win32_host::{
     AppController, dpi_to_ppp, run_gui_app, run_perf_benchmark, run_titlebar_capture,
+    show_fatal_error_dialog,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +64,7 @@ struct GuiSmokeReport {
     private_bytes: u64,
     apps_count: usize,
     has_cached_report: bool,
+    gpu_adapter: Option<GpuAdapterSummary>,
 }
 
 fn main() {
@@ -401,6 +413,9 @@ fn main() {
     let controller = Arc::new(Mutex::new(AppController::load_initial()));
     if let Err(err) = run_gui_app(Arc::clone(&controller), smoke_gui_ms) {
         eprintln!("y-storage GUI error: {err}");
+        if smoke_gui_ms.is_none() {
+            show_fatal_error_dialog("y-storage — GPU Initialization Failed", &err);
+        }
         std::process::exit(1);
     }
 
@@ -412,6 +427,7 @@ fn main() {
             private_bytes: priv_b,
             apps_count: g.report.as_ref().map_or(0, |r| r.apps.len()),
             has_cached_report: g.report.is_some(),
+            gpu_adapter: g.gpu_adapter.clone(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&smoke) {
             let _ = std::fs::write(&smoke_path, json);
@@ -1023,7 +1039,7 @@ fn render_screenshot_frame(
     unattrib_drive: Option<char>,
     unattrib_size: SizeBandFilter,
     unattrib_zone: UnattributedLocationZone,
-) -> (usize, usize, Vec<u32>, Option<Rect>) {
+) -> Result<(usize, usize, Vec<u32>, Option<Rect>), String> {
     let mut cfg = config.clone();
     cfg.theme_mode = theme;
     if let Some(p) = preset_override {
@@ -1307,7 +1323,7 @@ fn render_screenshot_frame(
 
     let ctx = egui::Context::default();
     configure_fonts_and_theme_with(&ctx, cfg.theme_mode, cfg.theme_preset, cfg.theme_custom_rgb);
-    let mut painter = SoftwarePainter::new();
+    let mut gpu = GpuOffscreenRenderer::new()?;
     let clear_rgb = match theme {
         ThemeMode::Dark => crate::theme::CLEAR_BG_DARK_RGB,
         ThemeMode::Light => crate::theme::CLEAR_BG_LIGHT_RGB,
@@ -1408,26 +1424,22 @@ fn render_screenshot_frame(
                 }
             }
         });
-        painter.apply_textures(&full_out.textures_delta);
+        gpu.apply_textures(&full_out.textures_delta);
         if step + 1 == steps {
             let clipped = ctx.tessellate(full_out.shapes, full_out.pixels_per_point);
-            painter.paint_and_blit(
-                std::ptr::null_mut(),
-                phys_w,
-                phys_h,
+            let fb = gpu.render_to_bgra_u32(
+                phys_w as u32,
+                phys_h as u32,
                 full_out.pixels_per_point,
                 &clipped,
                 clear_rgb,
-                None,
-            );
+            )?;
+            gpu.free_textures(&full_out.textures_delta);
+            return Ok((phys_w, phys_h, fb, ui_state.first_drive_pod_rect));
         }
+        gpu.free_textures(&full_out.textures_delta);
     }
-    (
-        phys_w,
-        phys_h,
-        painter.backbuffer_pixels().to_vec(),
-        ui_state.first_drive_pod_rect,
-    )
+    unreachable!("steps >= 1 always renders final screenshot frame")
 }
 
 fn upscale_crop_nn(
@@ -1561,7 +1573,7 @@ fn render_screenshot(
             None,
             SizeBandFilter::All,
             UnattributedLocationZone::All,
-        );
+        )?;
         let (lw, _lh, l_px, _) = render_screenshot_frame(
             &report,
             &config,
@@ -1585,7 +1597,7 @@ fn render_screenshot(
             None,
             SizeBandFilter::All,
             UnattributedLocationZone::All,
-        );
+        )?;
 
         // Extract top-right header buttons & expanded badge row (Dependencies proven/shared/used-by strip).
         let (d_hdr_w, d_hdr_h, d_hdr) = upscale_crop_nn(&d_px, dw, 756, 8, 256, 40, 2);
@@ -1648,7 +1660,7 @@ fn render_screenshot(
         unattrib_drive,
         unattrib_size,
         unattrib_zone,
-    );
+    )?;
 
     if view == "drive-pod-crop-200" {
         if let Some(pod_r) = first_pod_rect {

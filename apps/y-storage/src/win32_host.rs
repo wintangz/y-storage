@@ -28,13 +28,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON, ICON_BIG, ICON_SMALL, ICONINFO,
     IDC_ARROW, IDC_IBEAM, IDC_SIZENS, IMAGE_ICON, KillTimer, LR_DEFAULTCOLOR, LoadCursorW,
-    LoadImageW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON, SM_CYSMICON, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER,
-    SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, WINDOWPLACEMENT, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    LoadImageW, MB_ICONERROR, MB_OK, MSG, MessageBoxW, PM_REMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON,
+    SM_CYSMICON, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW,
+    SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOWPLACEMENT, WM_CHAR,
+    WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
+    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SIZE,
+    WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use y_core::cache::{FolderSizeCache, default_last_scan_path, load_last_scan, save_last_scan_atomic};
 use y_core::config::{AppConfig, ThemeMode, WindowPlacementConfig};
@@ -45,7 +46,7 @@ use y_platform_windows::scanner::{
     ScanProgressSnapshot, execute_scan_with_history, execute_single_drive_rescan,
 };
 
-use crate::sw_painter::{PaintStats, SoftwarePainter};
+use crate::gpu_renderer::{GpuAdapterSummary, GpuPaintStats, GpuWindowRenderer};
 use crate::theme::{CLEAR_BG_DARK_RGB, CLEAR_BG_LIGHT_RGB};
 use crate::ui::{
     RulebookBrowseTarget, StorageUiState, UiAction, configure_fonts_and_theme,
@@ -109,6 +110,7 @@ pub struct AppController {
     pub progress: Option<ScanProgressSnapshot>,
     pub system_windows_dir: String,
     pub hwnd: usize,
+    pub gpu_adapter: Option<GpuAdapterSummary>,
 }
 
 impl AppController {
@@ -163,7 +165,16 @@ impl AppController {
             progress: None,
             system_windows_dir: sys_win,
             hwnd: 0,
+            gpu_adapter: None,
         }
+    }
+}
+
+pub fn show_fatal_error_dialog(title: &str, message: &str) {
+    let wtitle: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let wmsg: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(null_mut(), wmsg.as_ptr(), wtitle.as_ptr(), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -174,14 +185,14 @@ struct FrameTimingSample {
     egui_run_ms: f64,
     tessellate_ms: f64,
     raster_blit_ms: f64,
-    paint: PaintStats,
+    paint: GpuPaintStats,
 }
 
 struct WindowHostState {
     controller: Arc<Mutex<AppController>>,
     ui_state: StorageUiState,
     egui_ctx: egui::Context,
-    painter: SoftwarePainter,
+    gpu: Option<GpuWindowRenderer>,
     applied_titlebar_theme: Option<ThemeMode>,
     large_icon: HICON,
     small_icon: HICON,
@@ -625,7 +636,7 @@ pub fn run_gui_app(
         controller: Arc::clone(&controller),
         ui_state: StorageUiState::from_config(&init_config_snap),
         egui_ctx,
-        painter: SoftwarePainter::new(),
+        gpu: None,
         applied_titlebar_theme: None,
         large_icon,
         small_icon,
@@ -694,8 +705,32 @@ pub fn run_gui_app(
             (crc.bottom - crc.top).max(0) as usize,
         )
     };
+    let gpu = match GpuWindowRenderer::new_for_hwnd(
+        hwnd.cast(),
+        hinstance.cast(),
+        cw.max(1) as u32,
+        ch.max(1) as u32,
+        false,
+    ) {
+        Ok(g) => g,
+        Err(err) => {
+            unsafe { DestroyWindow(hwnd) };
+            return Err(err);
+        }
+    };
+    {
+        let summary = gpu.adapter_summary().clone();
+        if smoke_ms.is_some() {
+            eprintln!(
+                "y-storage GPU adapter: {} ({}, {})",
+                summary.name, summary.backend, summary.device_type
+            );
+        }
+        controller.lock().unwrap().gpu_adapter = Some(summary);
+    }
     unsafe {
         let st = &mut *state_ptr;
+        st.gpu = Some(gpu);
         st.dpi = actual_dpi;
         st.pixels_per_point = dpi_to_ppp(actual_dpi);
         st.width = cw;
@@ -904,14 +939,16 @@ unsafe extern "system" fn wnd_proc(
             let t_paint_start = Instant::now();
             st.bench_idle_wm_paints += 1;
             let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
-            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let _hdc = unsafe { BeginPaint(hwnd, &mut ps) };
 
             if st.width > 0 && st.height > 0 {
-                if st.painter.has_ready_backbuffer(st.width, st.height)
+                if st
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|g| g.has_presented_size(st.width, st.height))
                     && !st.needs_redraw
                     && st.events.is_empty()
                 {
-                    st.painter.present_rect(hdc, Some(ps.rcPaint));
                     unsafe { EndPaint(hwnd, &ps) };
                     return 0;
                 }
@@ -993,18 +1030,20 @@ unsafe extern "system" fn wnd_proc(
                 let tessellate_ms = t_tess_start.elapsed().as_secs_f64() * 1000.0;
 
                 let t_raster_start = Instant::now();
-                st.painter.apply_textures(&full_out.textures_delta);
-                let mut paint_stats = PaintStats::default();
-                st.painter.paint_and_blit_profiled(
-                    hdc,
-                    st.width,
-                    st.height,
-                    full_out.pixels_per_point,
-                    &clipped,
-                    clear_bg,
-                    Some(ps.rcPaint),
-                    st.bench_recording.then_some(&mut paint_stats),
-                );
+                let mut paint_stats = GpuPaintStats::default();
+                if let Some(gpu) = st.gpu.as_mut() {
+                    if let Err(err) = gpu.render_frame(
+                        st.width as u32,
+                        st.height as u32,
+                        full_out.pixels_per_point,
+                        &clipped,
+                        &full_out.textures_delta,
+                        clear_bg,
+                        st.bench_recording.then_some(&mut paint_stats),
+                    ) {
+                        eprintln!("y-storage GPU render error: {err}");
+                    }
+                }
                 let raster_blit_ms = t_raster_start.elapsed().as_secs_f64() * 1000.0;
                 st.needs_redraw = false;
 
@@ -1457,20 +1496,14 @@ struct BenchPhaseMetrics {
     avg_tessellate_ms: f64,
     avg_raster_blit_ms: f64,
     avg_triangles: f64,
-    avg_solid_quads: f64,
-    avg_solid_tris: f64,
-    avg_grad_tris: f64,
-    avg_tex_tris: f64,
-    avg_clear_ms: f64,
-    avg_quad_ms: f64,
-    avg_solid_tri_ms: f64,
-    avg_grad_tri_ms: f64,
-    avg_tex_tri_ms: f64,
-    avg_bitblt_ms: f64,
+    avg_gpu_upload_ms: f64,
+    avg_gpu_encode_submit_ms: f64,
+    avg_gpu_present_ms: f64,
 }
 
 #[derive(Serialize)]
 struct PerfBenchmarkReport {
+    gpu_adapter: GpuAdapterSummary,
     apps_count: usize,
     dpi: u32,
     pixels_per_point: f32,
@@ -1496,16 +1529,9 @@ fn summarize_samples(elapsed_ms: f64, samples: &[FrameTimingSample]) -> BenchPha
             avg_tessellate_ms: 0.0,
             avg_raster_blit_ms: 0.0,
             avg_triangles: 0.0,
-            avg_solid_quads: 0.0,
-            avg_solid_tris: 0.0,
-            avg_grad_tris: 0.0,
-            avg_tex_tris: 0.0,
-            avg_clear_ms: 0.0,
-            avg_quad_ms: 0.0,
-            avg_solid_tri_ms: 0.0,
-            avg_grad_tri_ms: 0.0,
-            avg_tex_tri_ms: 0.0,
-            avg_bitblt_ms: 0.0,
+            avg_gpu_upload_ms: 0.0,
+            avg_gpu_encode_submit_ms: 0.0,
+            avg_gpu_present_ms: 0.0,
         };
     }
     let n = samples.len() as f64;
@@ -1526,20 +1552,9 @@ fn summarize_samples(elapsed_ms: f64, samples: &[FrameTimingSample]) -> BenchPha
         avg_tessellate_ms: samples.iter().map(|s| s.tessellate_ms).sum::<f64>() / n,
         avg_raster_blit_ms: samples.iter().map(|s| s.raster_blit_ms).sum::<f64>() / n,
         avg_triangles: samples.iter().map(|s| s.paint.triangles_total as f64).sum::<f64>() / n,
-        avg_solid_quads: samples.iter().map(|s| s.paint.solid_quads as f64).sum::<f64>() / n,
-        avg_solid_tris: samples
-            .iter()
-            .map(|s| (s.paint.solid_tri_opaque + s.paint.solid_tri_alpha) as f64)
-            .sum::<f64>()
-            / n,
-        avg_grad_tris: samples.iter().map(|s| s.paint.grad_feather_tri as f64).sum::<f64>() / n,
-        avg_tex_tris: samples.iter().map(|s| s.paint.textured_tri as f64).sum::<f64>() / n,
-        avg_clear_ms: samples.iter().map(|s| s.paint.clear_ms).sum::<f64>() / n,
-        avg_quad_ms: samples.iter().map(|s| s.paint.quad_ms).sum::<f64>() / n,
-        avg_solid_tri_ms: samples.iter().map(|s| s.paint.solid_tri_ms).sum::<f64>() / n,
-        avg_grad_tri_ms: samples.iter().map(|s| s.paint.grad_tri_ms).sum::<f64>() / n,
-        avg_tex_tri_ms: samples.iter().map(|s| s.paint.tex_tri_ms).sum::<f64>() / n,
-        avg_bitblt_ms: samples.iter().map(|s| s.paint.bitblt_ms).sum::<f64>() / n,
+        avg_gpu_upload_ms: samples.iter().map(|s| s.paint.upload_ms).sum::<f64>() / n,
+        avg_gpu_encode_submit_ms: samples.iter().map(|s| s.paint.encode_submit_ms).sum::<f64>() / n,
+        avg_gpu_present_ms: samples.iter().map(|s| s.paint.present_ms).sum::<f64>() / n,
     }
 }
 
@@ -1549,6 +1564,14 @@ fn drain_messages_and_paint(hwnd: HWND) {
         unsafe {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+    }
+    let state_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowHostState;
+    if !state_ptr.is_null() {
+        let st = unsafe { &*state_ptr };
+        if st.needs_redraw {
+            unsafe { SendMessageW(hwnd, WM_PAINT, 0, 0) };
+            return;
         }
     }
     unsafe { UpdateWindow(hwnd) };
@@ -1610,7 +1633,7 @@ pub fn run_perf_benchmark(out_path: &std::path::Path) -> Result<(), String> {
         controller: Arc::clone(&controller),
         ui_state: StorageUiState::from_config(&init_config_snap),
         egui_ctx,
-        painter: SoftwarePainter::new(),
+        gpu: None,
         applied_titlebar_theme: None,
         large_icon,
         small_icon,
@@ -1669,16 +1692,32 @@ pub fn run_perf_benchmark(out_path: &std::path::Path) -> Result<(), String> {
             (crc.bottom - crc.top).max(0) as usize,
         )
     };
+    let gpu = match GpuWindowRenderer::new_for_hwnd(
+        hwnd.cast(),
+        hinstance.cast(),
+        cw.max(1) as u32,
+        ch.max(1) as u32,
+        true,
+    ) {
+        Ok(g) => g,
+        Err(err) => {
+            unsafe { DestroyWindow(hwnd) };
+            return Err(err);
+        }
+    };
+    let adapter_summary = gpu.adapter_summary().clone();
+    controller.lock().unwrap().gpu_adapter = Some(adapter_summary.clone());
     unsafe {
         let st = &mut *state_ptr;
+        st.gpu = Some(gpu);
         st.dpi = actual_dpi;
         st.pixels_per_point = ppp;
         st.width = cw;
         st.height = ch;
         st.applied_titlebar_theme = Some(init_theme);
-        ShowWindow(hwnd, SW_SHOW);
+        // Keep the benchmark window hidden while still running the full WM_PAINT + wgpu swapchain path.
         InvalidateRect(hwnd, null(), 0);
-        UpdateWindow(hwnd);
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
     }
 
     // Settle startup frames (~500ms)
@@ -1857,6 +1896,7 @@ pub fn run_perf_benchmark(out_path: &std::path::Path) -> Result<(), String> {
     }
 
     let rep = PerfBenchmarkReport {
+        gpu_adapter: adapter_summary,
         apps_count,
         dpi: actual_dpi,
         pixels_per_point: ppp,
@@ -2035,7 +2075,7 @@ pub fn run_titlebar_capture(
         controller: Arc::clone(&controller),
         ui_state: StorageUiState::from_config(&init_config_snap),
         egui_ctx,
-        painter: SoftwarePainter::new(),
+        gpu: None,
         applied_titlebar_theme: None,
         large_icon,
         small_icon,
@@ -2084,6 +2124,33 @@ pub fn run_titlebar_capture(
     let actual_dpi = get_dpi_for_window(hwnd);
     let ppp = dpi_to_ppp(actual_dpi);
     let crop_h = (112.0_f32 * ppp).round() as usize;
+    let (cw, ch) = {
+        let mut crc: RECT = unsafe { std::mem::zeroed() };
+        unsafe { GetClientRect(hwnd, &mut crc) };
+        (
+            (crc.right - crc.left).max(0) as usize,
+            (crc.bottom - crc.top).max(0) as usize,
+        )
+    };
+    let gpu = match GpuWindowRenderer::new_for_hwnd(
+        hwnd.cast(),
+        hinstance.cast(),
+        cw.max(1) as u32,
+        ch.max(1) as u32,
+        false,
+    ) {
+        Ok(g) => g,
+        Err(err) => {
+            unsafe { DestroyWindow(hwnd) };
+            return Err(err);
+        }
+    };
+    unsafe {
+        let st = &mut *state_ptr;
+        st.gpu = Some(gpu);
+        st.width = cw;
+        st.height = ch;
+    }
 
     let mut strips: Vec<(usize, usize, Vec<u32>)> = Vec::with_capacity(2);
     for mode in [ThemeMode::Dark, ThemeMode::Light] {

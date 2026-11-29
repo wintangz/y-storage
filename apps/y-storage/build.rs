@@ -153,5 +153,9 @@ fn main() {
             .expect("failed to execute rc.exe");
         assert!(status.success(), "rc.exe failed with status {status}");
         println!("cargo:rustc-link-arg-bin=y-storage={}", res_path.display());
+        println!("cargo:rustc-link-arg-bin=y-storage=/EXPORT:NvOptimusEnablement,DATA");
+        println!(
+            "cargo:rustc-link-arg-bin=y-storage=/EXPORT:AmdPowerXpressRequestHighPerformance,DATA"
+        );
     }
 }
