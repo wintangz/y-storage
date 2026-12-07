@@ -446,7 +446,19 @@ pub struct CleanupLogEntry {
     pub bytes_before: u64,
     pub bytes_freed: u64,
     pub skipped_files: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_paths: Vec<String>,
     pub outcome: CleanupOutcome,
+}
+
+impl CleanupLogEntry {
+    /// Number of skipped files not represented in `skipped_paths`
+    /// (e.g. when skipped count exceeds the 20-sample cap, or for legacy log entries).
+    #[must_use]
+    pub fn unshown_skipped_count(&self) -> u64 {
+        self.skipped_files
+            .saturating_sub(self.skipped_paths.len() as u64)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

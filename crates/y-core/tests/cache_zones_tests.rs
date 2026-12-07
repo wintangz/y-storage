@@ -520,6 +520,7 @@ fn detailed_classifier_reports_exact_segment_count_and_log_roundtrips_atomically
         bytes_before: 32_064,
         bytes_freed: 32_064,
         skipped_files: 0,
+        skipped_paths: Vec::new(),
         outcome: CleanupOutcome::Cleaned,
     });
     log.append(CleanupLogEntry {
@@ -531,6 +532,7 @@ fn detailed_classifier_reports_exact_segment_count_and_log_roundtrips_atomically
         bytes_before: 500_000,
         bytes_freed: 0,
         skipped_files: 0,
+        skipped_paths: Vec::new(),
         outcome: CleanupOutcome::Refused {
             reason: "Discord is running — close it to clean".into(),
         },
@@ -676,4 +678,96 @@ fn in_place_clean_merge_updates_app_pool_and_reconciliation_to_zero_diff() {
     let caches_c = report.total_shared_caches_on_drive('C');
     let total_accounted = apps_c + caches_c + sys.total_bytes + sys.drive_free_bytes - sys.hardlink_overlap_bytes;
     assert_eq!(total_accounted, sys.drive_total_bytes);
+}
+
+#[test]
+fn cleanup_log_round_trip_preserves_skipped_paths_and_handles_legacy_json() {
+    let tmp_dir = std::path::PathBuf::from("target").join(format!(
+        "test_tmp/cleanup_log_skip_details_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let log_path = tmp_dir.join("cleanup_log.json");
+
+    let twenty_samples: Vec<String> = (1..=20)
+        .map(|i| format!(r"C:\Users\Win\AppData\Local\Temp\locked_{i:02}.tmp"))
+        .collect();
+    let partial_overflow = CleanupLogEntry {
+        timestamp_unix: 1_795_900_000,
+        timestamp_display: "2026-12-07 19:00:00".into(),
+        owner: "Shared & system caches".into(),
+        path: r"C:\Users\Win\AppData\Local\Temp".into(),
+        class: CacheZoneClass::Green,
+        bytes_before: 100_000,
+        bytes_freed: 75_000,
+        skipped_files: 25,
+        skipped_paths: twenty_samples.clone(),
+        outcome: CleanupOutcome::PartiallyCleaned,
+    };
+    assert_eq!(partial_overflow.unshown_skipped_count(), 5);
+
+    let partial_exact = CleanupLogEntry {
+        timestamp_unix: 1_795_900_010,
+        timestamp_display: "2026-12-07 19:00:10".into(),
+        owner: "Shared & system caches".into(),
+        path: r"C:\Users\Win\AppData\Local\SquirrelTemp".into(),
+        class: CacheZoneClass::Green,
+        bytes_before: 2_000,
+        bytes_freed: 1_000,
+        skipped_files: 2,
+        skipped_paths: vec![
+            r"C:\Users\Win\AppData\Local\SquirrelTemp\a.lock".into(),
+            r"C:\Users\Win\AppData\Local\SquirrelTemp\b.lock".into(),
+        ],
+        outcome: CleanupOutcome::PartiallyCleaned,
+    };
+    assert_eq!(partial_exact.unshown_skipped_count(), 0);
+
+    let underflow_guard = CleanupLogEntry {
+        skipped_files: 1,
+        ..partial_exact.clone()
+    };
+    assert_eq!(underflow_guard.unshown_skipped_count(), 0);
+
+    let mut log = CleanupLog::default();
+    log.append(partial_overflow);
+    log.append(partial_exact);
+    log.save_atomic(&log_path).unwrap();
+
+    let reloaded = CleanupLog::load_or_default(&log_path);
+    assert_eq!(reloaded, log);
+    assert_eq!(reloaded.entries[0].skipped_paths, twenty_samples);
+    assert_eq!(reloaded.entries[0].unshown_skipped_count(), 5);
+    assert_eq!(reloaded.entries[1].unshown_skipped_count(), 0);
+
+    // Pre-round-038 cleanup_log.json (missing `skipped_paths`) deserializes cleanly.
+    let legacy_json = r#"{
+  "entries": [
+    {
+      "timestamp_unix": 1795800000,
+      "timestamp_display": "2026-12-07 18:10:00",
+      "owner": "Shared & system caches",
+      "path": "C:\\Users\\Win\\AppData\\Local\\SquirrelTemp",
+      "class": "green",
+      "bytes_before": 32064,
+      "bytes_freed": 30000,
+      "skipped_files": 3,
+      "outcome": { "status": "partially_cleaned" }
+    }
+  ]
+}"#;
+    let legacy_path = tmp_dir.join("legacy_cleanup_log.json");
+    std::fs::write(&legacy_path, legacy_json).unwrap();
+    let loaded_legacy = CleanupLog::load_or_default(&legacy_path);
+    assert_eq!(loaded_legacy.entries.len(), 1);
+    assert!(loaded_legacy.entries[0].skipped_paths.is_empty());
+    assert_eq!(loaded_legacy.entries[0].skipped_files, 3);
+    assert_eq!(loaded_legacy.entries[0].unshown_skipped_count(), 3);
+
+    // Empty `skipped_paths` is omitted cleanly during serialization.
+    let serialized_legacy = serde_json::to_string(&loaded_legacy).unwrap();
+    assert!(!serialized_legacy.contains("skipped_paths"));
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

@@ -280,6 +280,7 @@ pub struct StorageUiState {
     pub settings_focus_containers: bool,
     pub pending_confirmation: Option<PendingConfirmation>,
     pub cleanup_selected_paths: BTreeSet<String>,
+    pub expanded_cleanup_history: HashSet<usize>,
     pub dep_search_query: String,
     pub expanded_apps: HashSet<String>,
     pub expanded_families: HashSet<String>,
@@ -344,6 +345,7 @@ impl Default for StorageUiState {
             settings_focus_containers: false,
             pending_confirmation: None,
             cleanup_selected_paths: BTreeSet::new(),
+            expanded_cleanup_history: HashSet::new(),
             dep_search_query: String::new(),
             expanded_apps: HashSet::new(),
             expanded_families: HashSet::new(),
@@ -9096,7 +9098,13 @@ fn draw_cleanup_view(
             );
         }
         ui.add_space(SPACE_12);
-        draw_cleanup_history(ui, cleanup_ctx.cleanup_log, has_prop_strong, pal);
+        draw_cleanup_history(
+            ui,
+            ui_state,
+            cleanup_ctx.cleanup_log,
+            has_prop_strong,
+            pal,
+        );
     });
 }
 
@@ -9274,6 +9282,7 @@ fn draw_cleanup_group(
 
 fn draw_cleanup_history(
     ui: &mut egui::Ui,
+    ui_state: &mut StorageUiState,
     entries: &[CleanupLogEntry],
     has_prop_strong: bool,
     pal: &ThemePalette,
@@ -9319,7 +9328,7 @@ fn draw_cleanup_history(
                 return;
             }
             ui.spacing_mut().item_spacing.y = SPACE_4;
-            for entry in entries.iter().rev() {
+            for (entry_idx, entry) in entries.iter().enumerate().rev() {
                 let (cls_kind, cls_lbl) = match entry.class {
                     CacheZoneClass::Green => (StatusKind::Success, "GREEN"),
                     CacheZoneClass::Yellow => (StatusKind::Warning, "YELLOW"),
@@ -9387,6 +9396,95 @@ fn draw_cleanup_history(
                             egui::Label::new(RichText::new(detail).size(11.0).color(pal.muted))
                                 .wrap(),
                         );
+                        if entry.skipped_files > 0 {
+                            let is_expanded =
+                                ui_state.expanded_cleanup_history.contains(&entry_idx);
+                            let toggle_label = if is_expanded {
+                                format!("Hide skipped paths ({})", entry.skipped_files)
+                            } else {
+                                format!("Show skipped paths ({})", entry.skipped_files)
+                            };
+                            let toggle_resp = draw_split_row(
+                                ui,
+                                20.0,
+                                0.0,
+                                Sense::click(),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = SPACE_4;
+                                    draw_chevron(
+                                        ui,
+                                        is_expanded,
+                                        if is_expanded {
+                                            pal.accent_line
+                                        } else {
+                                            pal.muted
+                                        },
+                                    );
+                                    ui.label(RichText::new(toggle_label).size(11.0).color(
+                                        if is_expanded { pal.text } else { pal.muted },
+                                    ));
+                                },
+                                |_| {},
+                            );
+                            if toggle_resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if toggle_resp.clicked() {
+                                if is_expanded {
+                                    ui_state.expanded_cleanup_history.remove(&entry_idx);
+                                } else {
+                                    ui_state.expanded_cleanup_history.insert(entry_idx);
+                                }
+                            }
+                            if is_expanded {
+                                egui::Frame::none()
+                                    .fill(pal.panel)
+                                    .stroke(Stroke::new(1.0_f32, pal.border))
+                                    .rounding(Rounding::same(RADIUS_PILL))
+                                    .inner_margin(Margin::symmetric(SPACE_8, SPACE_4))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        if entry.skipped_paths.is_empty() {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(
+                                                        "Skipped file paths were not recorded for this earlier cleanup.",
+                                                    )
+                                                    .size(11.0)
+                                                    .color(pal.muted),
+                                                )
+                                                .wrap(),
+                                            );
+                                        } else {
+                                            for sp in &entry.skipped_paths {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(sp)
+                                                            .font(FontId::new(
+                                                                11.0,
+                                                                FontFamily::Monospace,
+                                                            ))
+                                                            .color(pal.text),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            }
+                                            let more = entry.unshown_skipped_count();
+                                            if more > 0 {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(format!("and {more} more"))
+                                                            .size(11.0)
+                                                            .color(pal.muted),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            }
+                                        }
+                                    });
+                            }
+                        }
                     });
             }
         },
@@ -14617,6 +14715,7 @@ mod tests {
                     bytes_before: 32_064,
                     bytes_freed: 32_064,
                     skipped_files: 0,
+                    skipped_paths: Vec::new(),
                     outcome: CleanupOutcome::Cleaned,
                 },
                 CleanupLogEntry {
@@ -14628,6 +14727,7 @@ mod tests {
                     bytes_before: 8 * GIB,
                     bytes_freed: 0,
                     skipped_files: 0,
+                    skipped_paths: Vec::new(),
                     outcome: CleanupOutcome::Refused {
                         reason: "Discord is running — close it to clean".into(),
                     },
@@ -14805,6 +14905,279 @@ mod tests {
                 "destructive confirm button must keep DangerOutline ({mode:?})"
             );
             st.pending_confirmation = None;
+        }
+    }
+
+    #[test]
+    fn cleanup_history_skipped_paths_expand_overflow_and_legacy_modes() {
+        fn collect_texts_with_pos(
+            shape: &egui::Shape,
+            out: &mut Vec<(String, Rect, Color32)>,
+        ) {
+            match shape {
+                egui::Shape::Text(ts) => {
+                    let r = ts.galley.rect.translate(ts.pos.to_vec2());
+                    let col = ts
+                        .override_text_color
+                        .or_else(|| ts.galley.job.sections.first().map(|s| s.format.color))
+                        .unwrap_or(ts.fallback_color);
+                    out.push((ts.galley.text().to_owned(), r, col));
+                }
+                egui::Shape::Vec(vec) => {
+                    for s in vec {
+                        collect_texts_with_pos(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let twenty_samples: Vec<String> = (1..=20)
+            .map(|i| format!(r"C:\Users\Win\AppData\Local\Temp\locked_{i:02}.tmp"))
+            .collect();
+        let legacy_entry: CleanupLogEntry = serde_json::from_str(
+            r#"{
+                "timestamp_unix": 1795800000,
+                "timestamp_display": "2026-12-07 18:10:00",
+                "owner": "Shared & system caches",
+                "path": "C:\\Users\\Win\\AppData\\Local\\SquirrelTemp",
+                "class": "green",
+                "bytes_before": 10240,
+                "bytes_freed": 4096,
+                "skipped_files": 3,
+                "outcome": { "status": "partially_cleaned" }
+            }"#,
+        )
+        .expect("pre-round legacy cleanup log entry should deserialize");
+
+        let history_entries = vec![
+            CleanupLogEntry {
+                timestamp_unix: 1_795_900_000,
+                timestamp_display: "2026-12-07 19:00:00".into(),
+                owner: "Shared & system caches".into(),
+                path: r"C:\Users\Win\AppData\Local\Temp".into(),
+                class: CacheZoneClass::Green,
+                bytes_before: 250_000,
+                bytes_freed: 150_000,
+                skipped_files: 25,
+                skipped_paths: twenty_samples,
+                outcome: CleanupOutcome::PartiallyCleaned,
+            },
+            CleanupLogEntry {
+                timestamp_unix: 1_795_900_010,
+                timestamp_display: "2026-12-07 19:00:10".into(),
+                owner: "Discord".into(),
+                path: r"C:\Users\Win\AppData\Roaming\discord\Cache".into(),
+                class: CacheZoneClass::Yellow,
+                bytes_before: 100_000,
+                bytes_freed: 90_000,
+                skipped_files: 2,
+                skipped_paths: vec![
+                    r"C:\Users\Win\AppData\Roaming\discord\Cache\exact_a.tmp".into(),
+                    r"C:\Users\Win\AppData\Roaming\discord\Cache\exact_b.tmp".into(),
+                ],
+                outcome: CleanupOutcome::PartiallyCleaned,
+            },
+            legacy_entry,
+        ];
+        let blocked_map = HashMap::new();
+        let cleanup_ctx = CleanupUiContext {
+            cleanup_log: &history_entries,
+            blocked_owners: &blocked_map,
+            cleaning: false,
+        };
+        let cfg_base = AppConfig::default();
+
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let mut cfg = cfg_base.clone();
+            cfg.theme_mode = mode;
+            let ctx = egui::Context::default();
+            configure_fonts_and_theme_with(&ctx, mode, cfg.theme_preset, cfg.theme_custom_rgb);
+            let mut st = StorageUiState::from_config(&cfg);
+            st.active_view = ActiveView::Cleanup;
+            st.ledger_collapsed = true;
+
+            // Frame 1: collapsed by default — toggle rows appear, detail paths hidden.
+            let collapsed_out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 1100.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui_with_cleanup_context(
+                        c,
+                        &mut st,
+                        &cfg,
+                        None,
+                        false,
+                        &BTreeSet::new(),
+                        None,
+                        r"C:\Windows",
+                        &cleanup_ctx,
+                        &mut |_| {},
+                    );
+                },
+            );
+            let mut texts = Vec::new();
+            for cs in &collapsed_out.shapes {
+                collect_texts_with_pos(&cs.shape, &mut texts);
+            }
+            assert!(
+                texts.iter().any(|(t, _, _)| t == "Show skipped paths (25)"),
+                "missing 25-count toggle ({mode:?})"
+            );
+            assert!(
+                texts.iter().any(|(t, _, _)| t == "Show skipped paths (2)"),
+                "missing 2-count toggle ({mode:?})"
+            );
+            assert!(
+                texts.iter().any(|(t, _, _)| t == "Show skipped paths (3)"),
+                "missing legacy 3-count toggle ({mode:?})"
+            );
+            assert!(
+                !texts.iter().any(|(t, _, _)| t.contains("locked_01.tmp")),
+                "sample paths should be hidden when collapsed ({mode:?})"
+            );
+
+            // Click the first visible toggle ("Show skipped paths (3)", newest/reversed order) to verify click interaction.
+            let legacy_toggle_rect = texts
+                .iter()
+                .find(|(t, _, _)| t == "Show skipped paths (3)")
+                .expect("legacy toggle rect present")
+                .1;
+            let click_pos = legacy_toggle_rect.center();
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 1100.0))),
+                    events: vec![
+                        egui::Event::PointerMoved(click_pos),
+                        egui::Event::PointerButton {
+                            pos: click_pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui_with_cleanup_context(
+                        c,
+                        &mut st,
+                        &cfg,
+                        None,
+                        false,
+                        &BTreeSet::new(),
+                        None,
+                        r"C:\Windows",
+                        &cleanup_ctx,
+                        &mut |_| {},
+                    );
+                },
+            );
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 1100.0))),
+                    events: vec![
+                        egui::Event::PointerMoved(click_pos),
+                        egui::Event::PointerButton {
+                            pos: click_pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui_with_cleanup_context(
+                        c,
+                        &mut st,
+                        &cfg,
+                        None,
+                        false,
+                        &BTreeSet::new(),
+                        None,
+                        r"C:\Windows",
+                        &cleanup_ctx,
+                        &mut |_| {},
+                    );
+                },
+            );
+            assert!(
+                st.expanded_cleanup_history.contains(&2),
+                "clicking toggle should expand legacy entry index 2 ({mode:?})"
+            );
+
+            // Also expand entry 0 (25 skipped, 20 samples) and entry 1 (2 skipped, 2 exact samples).
+            st.expanded_cleanup_history.insert(0);
+            st.expanded_cleanup_history.insert(1);
+            let expanded_out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 2200.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui_with_cleanup_context(
+                        c,
+                        &mut st,
+                        &cfg,
+                        None,
+                        false,
+                        &BTreeSet::new(),
+                        None,
+                        r"C:\Windows",
+                        &cleanup_ctx,
+                        &mut |_| {},
+                    );
+                },
+            );
+            let mut exp_texts = Vec::new();
+            for cs in &expanded_out.shapes {
+                collect_texts_with_pos(&cs.shape, &mut exp_texts);
+            }
+            assert!(
+                exp_texts
+                    .iter()
+                    .any(|(t, _, _)| t == "Hide skipped paths (25)"),
+                "expanded entry should update toggle label ({mode:?})"
+            );
+            assert!(
+                exp_texts
+                    .iter()
+                    .any(|(t, _, _)| t == r"C:\Users\Win\AppData\Local\Temp\locked_01.tmp"),
+                "first skipped sample missing ({mode:?})"
+            );
+            assert!(
+                exp_texts
+                    .iter()
+                    .any(|(t, _, _)| t == r"C:\Users\Win\AppData\Local\Temp\locked_20.tmp"),
+                "20th skipped sample missing ({mode:?})"
+            );
+            assert!(
+                exp_texts.iter().any(|(t, _, _)| t == "and 5 more"),
+                "overflow entry should show 'and 5 more' ({mode:?})"
+            );
+            assert!(
+                exp_texts
+                    .iter()
+                    .any(|(t, _, _)| t == r"C:\Users\Win\AppData\Roaming\discord\Cache\exact_a.tmp"),
+                "exact sample missing ({mode:?})"
+            );
+            assert!(
+                !exp_texts.iter().any(|(t, _, _)| t == "and 0 more"),
+                "exact match must not display 'and 0 more' ({mode:?})"
+            );
+            assert!(
+                exp_texts
+                    .iter()
+                    .any(|(t, _, _)| t == "Skipped file paths were not recorded for this earlier cleanup."),
+                "legacy entry with skipped_files > 0 and empty skipped_paths must show fallback note ({mode:?})"
+            );
+            assert!(
+                !exp_texts.iter().any(|(t, _, _)| t == "and 3 more"),
+                "legacy entry without samples must show fallback note instead of 'and 3 more' ({mode:?})"
+            );
         }
     }
 }

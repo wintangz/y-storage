@@ -253,6 +253,7 @@ fn run_clean_batch_io(
                 bytes_before,
                 bytes_freed: 0,
                 skipped_files: 0,
+                skipped_paths: Vec::new(),
                 outcome: CleanupOutcome::Refused {
                     reason: format!("{} is running — close it to clean", item.owner),
                 },
@@ -267,14 +268,18 @@ fn run_clean_batch_io(
         });
         let outcome = exec_res.to_outcome();
         let (ts_unix, ts_display) = current_local_timestamp();
-        let (bytes_freed, skipped_files) = if exec_res.refused.is_none() {
+        let (bytes_freed, skipped_files, skipped_paths) = if exec_res.refused.is_none() {
             let new_bytes = measure_directory_bytes(&item.path);
             let drive_space = path_drive_letter(&item.path)
                 .and_then(|dl| query_drive_space(dl).map(|(t, f, u)| (dl, t, f, u)));
             updated_sizes.push((item.path.clone(), new_bytes, drive_space));
-            (exec_res.bytes_removed, exec_res.skipped_files)
+            (
+                exec_res.bytes_removed,
+                exec_res.skipped_files,
+                exec_res.skipped_samples,
+            )
         } else {
-            (0, 0)
+            (0, 0, Vec::new())
         };
 
         entries.push(CleanupLogEntry {
@@ -286,6 +291,7 @@ fn run_clean_batch_io(
             bytes_before,
             bytes_freed,
             skipped_files,
+            skipped_paths,
             outcome,
         });
     }
