@@ -440,6 +440,23 @@ pub struct ScannedUnit {
     pub is_direct_install_root: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheZoneClass {
+    Green,
+    Yellow,
+}
+
+impl CacheZoneClass {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Green => "GREEN",
+            Self::Yellow => "YELLOW",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BreakdownItem {
     pub path: String,
@@ -451,6 +468,10 @@ pub struct BreakdownItem {
     pub basis_detail: Option<String>,
     pub no_touch: Option<NoTouchCategory>,
     pub drive_letter: char,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_class: Option<CacheZoneClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_reason: Option<String>,
 }
 
 impl BreakdownItem {
@@ -554,6 +575,10 @@ pub struct UnattributedItem {
     pub zone_hint: Option<ZoneKind>,
     #[serde(default)]
     pub is_loose_files: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_class: Option<CacheZoneClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,6 +617,8 @@ pub struct ScanReport {
     pub installed_registry_names: Vec<String>,
     #[serde(default)]
     pub catalog_source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cache_zones_source: String,
     #[serde(default)]
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

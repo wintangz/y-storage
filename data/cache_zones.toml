@@ -1,0 +1,208 @@
+# Authored Cache-Zone Catalog for y-storage (`cleanup-catalog`)
+# Matchers are normalized path-SUFFIX segment patterns (case-insensitive, whole-segment boundaries, drive-agnostic).
+# Classes:
+#   - "green" : safe AND worth deleting (junk/temp/leftovers; freed space stays freed; counted in reclaimable)
+#   - "yellow": safe to delete, but self-defeating (rebuilt by ordinary use at comparable size and/or real rebuild cost; NEVER counted in reclaimable)
+# Precedence: longer (more specific) segment pattern wins; equal-specificity conflicts resolve to NO class.
+
+# ==============================================================================
+# YELLOW — Self-rebuilding caches (never counted in reclaimable)
+# ==============================================================================
+
+[[entries]]
+pattern = 'NVIDIA\DXCache'
+class = "yellow"
+reason = "NVIDIA DirectX shader cache: games recompile shaders on launch, causing temporary stutter and regrowing to a similar size."
+note = "Standard LocalAppData NVIDIA DirectX shader cache"
+
+[[entries]]
+pattern = 'NVIDIA\GLCache'
+class = "yellow"
+reason = "NVIDIA OpenGL shader cache: rebuilt automatically by OpenGL apps and games with temporary shader-compile stutter."
+note = "Standard LocalAppData NVIDIA OpenGL shader cache"
+
+[[entries]]
+pattern = 'AMD\DxCache'
+class = "yellow"
+reason = "AMD DirectX shader cache: games recompile shaders on launch, causing temporary stutter while rebuilding."
+note = "Standard LocalAppData AMD DirectX shader cache"
+
+[[entries]]
+pattern = 'AMD\DxcCache'
+class = "yellow"
+reason = "AMD DXC shader cache: rebuilt by DirectX 12 titles on launch with temporary shader-compile stutter."
+note = "Standard LocalAppData AMD DirectX 12 DXC shader cache"
+
+[[entries]]
+pattern = 'AMD\VkCache'
+class = "yellow"
+reason = "AMD Vulkan pipeline cache: rebuilt on Vulkan app and game launch with temporary pipeline-compile stutter."
+note = "Standard LocalAppData AMD Vulkan pipeline cache"
+
+[[entries]]
+pattern = 'D3DSCache'
+class = "yellow"
+reason = "Windows Direct3D shader cache: rebuilt by DirectX apps and games on next launch with temporary shader-compile stalls."
+note = "Windows shared Direct3D shader cache"
+
+[[entries]]
+pattern = 'Intel\ShaderCache'
+class = "yellow"
+reason = "Intel GPU shader cache: rebuilt automatically on app and game launch with temporary shader-compile stutter."
+note = "Standard Intel GPU shader cache"
+
+[[entries]]
+pattern = 'Intel\DXCache'
+class = "yellow"
+reason = "Intel DirectX shader cache: rebuilt automatically on game launch with temporary shader-compile stutter."
+note = "Standard Intel DirectX shader cache"
+
+[[entries]]
+pattern = 'ProgramData\Microsoft\Search'
+class = "yellow"
+reason = "Windows Search index database: Windows Search re-indexes in the background, consuming CPU and disk I/O before returning to a similar size."
+note = "Windows Search machine-wide index store"
+
+[[entries]]
+pattern = 'Spotify\Storage'
+class = "yellow"
+reason = "Spotify audio and media cache: re-downloads streamed tracks and artwork during ordinary listening, costing bandwidth."
+note = "Spotify offline/streaming audio cache"
+
+[[entries]]
+pattern = 'Spotify\Data'
+class = "yellow"
+reason = "Spotify playback cache: repopulated automatically by streaming audio and assets during ordinary listening."
+note = "Spotify LocalAppData media data cache"
+
+[[entries]]
+pattern = 'AppData\Roaming\discord\Cache'
+class = "yellow"
+reason = "Discord HTTP and media cache: re-downloads images, embeds, and assets as you browse channels."
+
+[[entries]]
+pattern = 'AppData\Roaming\discord\Code Cache'
+class = "yellow"
+reason = "Discord JavaScript bytecode cache: recompiled by Electron on next launch, slowing startup."
+
+[[entries]]
+pattern = 'AppData\Roaming\discord\GPUCache'
+class = "yellow"
+reason = "Discord Chromium GPU shader cache: rebuilt by the Electron renderer on next launch."
+
+[[entries]]
+pattern = 'AppData\Roaming\discordptb\Cache'
+class = "yellow"
+reason = "Discord PTB HTTP and media cache: re-downloads images, embeds, and assets as you browse channels."
+
+[[entries]]
+pattern = 'AppData\Roaming\discordptb\Code Cache'
+class = "yellow"
+reason = "Discord PTB JavaScript bytecode cache: recompiled by Electron on next launch, slowing startup."
+
+[[entries]]
+pattern = 'AppData\Roaming\discordptb\GPUCache'
+class = "yellow"
+reason = "Discord PTB Chromium GPU shader cache: rebuilt by the Electron renderer on next launch."
+
+[[entries]]
+pattern = 'AppData\Roaming\discordcanary\Cache'
+class = "yellow"
+reason = "Discord Canary HTTP and media cache: re-downloads images, embeds, and assets as you browse channels."
+
+[[entries]]
+pattern = 'AppData\Roaming\discordcanary\Code Cache'
+class = "yellow"
+reason = "Discord Canary JavaScript bytecode cache: recompiled by Electron on next launch, slowing startup."
+
+[[entries]]
+pattern = 'AppData\Roaming\discordcanary\GPUCache'
+class = "yellow"
+reason = "Discord Canary Chromium GPU shader cache: rebuilt by the Electron renderer on next launch."
+
+[[entries]]
+pattern = 'npm-cache'
+class = "yellow"
+reason = "npm package cache: npm re-downloads packages from the registry on future installs, costing bandwidth and install time."
+note = "Works in default LocalAppData or relocated npm_config_cache"
+
+[[entries]]
+pattern = 'pip\Cache'
+class = "yellow"
+reason = "Python pip wheel cache: pip re-downloads and rebuilds wheels on future installs, costing bandwidth and build time."
+note = "Matches LocalAppData\\pip\\Cache or relocated PIP_CACHE_DIR"
+
+[[entries]]
+pattern = 'NuGet\v3-cache'
+class = "yellow"
+reason = "NuGet v3 HTTP package cache: dotnet and Visual Studio re-download packages on restore, slowing builds."
+
+[[entries]]
+pattern = 'NuGet\http-cache'
+class = "yellow"
+reason = "NuGet HTTP cache: dotnet and Visual Studio re-download package metadata and archives on restore."
+
+[[entries]]
+pattern = 'NuGet\plugins-cache'
+class = "yellow"
+reason = "NuGet plugin and credential cache: regenerated on the next dotnet or Visual Studio package restore."
+
+[[entries]]
+pattern = '.nuget\packages'
+class = "yellow"
+reason = "NuGet global packages folder: restored projects re-download all referenced packages from NuGet feeds."
+
+[[entries]]
+pattern = '.cargo\registry\cache'
+class = "yellow"
+reason = "Cargo crate archive cache: Cargo re-downloads crate tarballs from crates.io on future builds."
+
+[[entries]]
+pattern = 'cargo\registry\cache'
+class = "yellow"
+reason = "Cargo crate archive cache: Cargo re-downloads crate tarballs from crates.io on future builds."
+note = "Matches relocated CARGO_HOME without leading dot"
+
+# ==============================================================================
+# GREEN — Safe & worth deleting (junk, temp, leftovers; space stays freed)
+# ==============================================================================
+
+[[entries]]
+pattern = 'ProgramData\NVIDIA Corporation\Downloader'
+class = "green"
+reason = "NVIDIA driver download leftovers: old installer packages kept after driver updates; freed space stays freed."
+
+[[entries]]
+pattern = 'Local\CrashDumps'
+class = "green"
+reason = "Application crash dump files: diagnostic dumps from past crashes that are not needed for normal operation; freed space stays freed."
+
+[[entries]]
+pattern = 'AppData\Local\Microsoft\Windows\Explorer'
+class = "green"
+reason = "Windows Explorer thumbnail and icon cache: stale caches accumulate over time, and Explorer regenerates only items you view next."
+
+[[entries]]
+pattern = 'AppData\Local\Temp'
+class = "green"
+reason = "Windows user Temp folder: leftover installer and application temporary files; freed space stays freed."
+
+[[entries]]
+pattern = 'Windows\Temp'
+class = "green"
+reason = "Windows system Temp folder: leftover service and installer temporary files; freed space stays freed."
+
+[[entries]]
+pattern = 'AppData\Local\SquirrelTemp'
+class = "green"
+reason = "Squirrel installer Temp folder: leftover Electron application update staging files; freed space stays freed."
+
+[[entries]]
+pattern = 'AppData\Local\EpicInstallerTemp'
+class = "green"
+reason = "Epic Games installer Temp folder: leftover patch and installer staging files; freed space stays freed."
+
+[[entries]]
+pattern = 'steamapps\temp'
+class = "green"
+reason = "Steam download staging Temp folder: leftover temporary files from completed game downloads; freed space stays freed."

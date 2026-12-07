@@ -7,6 +7,7 @@ use egui::{
     Align, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Key, Layout, Margin,
     Order, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextStyle, UiBuilder, Vec2,
 };
+use y_core::cache_zones::{CleanupRow, aggregate_cleanup};
 use y_core::config::{
     AppConfig, AppFilterChip, AppSortMode, DepStateFilter, FacetFilters, FootprintZoneFilter,
     GrowthFacetFilter, NO_PUBLISHER_FACET_KEY, PinKind, SizeBandFilter, SortDirection, ThemeMode,
@@ -79,6 +80,7 @@ const CASCADIA_MONO_FONT_PATH: &str = r"C:\Windows\Fonts\CascadiaMono.ttf";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveView {
     Main,
+    Cleanup,
     Dependencies,
     Settings,
 }
@@ -4623,7 +4625,7 @@ pub fn draw_app_ui_with_drive_busy(
             draw_split_row(
                 ui,
                 HEADER_CONTROL_H,
-                276.0,
+                356.0,
                 Sense::hover(),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = SPACE_8;
@@ -4682,13 +4684,17 @@ pub fn draw_app_ui_with_drive_busy(
                 },
                 |ui| {
                     ui.spacing_mut().item_spacing.x = SPACE_8;
-                    let settings_lbl = match ui_state.active_view {
-                        ActiveView::Settings | ActiveView::Dependencies => "Back to Apps",
-                        ActiveView::Main => "Settings",
+                    let (primary_lbl, primary_target) = match ui_state.active_view {
+                        ActiveView::Settings | ActiveView::Dependencies => {
+                            ("Back to Apps", ActiveView::Main)
+                        }
+                        ActiveView::Main | ActiveView::Cleanup => {
+                            ("Settings", ActiveView::Settings)
+                        }
                     };
                     if draw_z_button(
                         ui,
-                        settings_lbl,
+                        primary_lbl,
                         Vec2::new(88.0, HEADER_CONTROL_H),
                         12.0,
                         RADIUS_CONTROL,
@@ -4703,10 +4709,33 @@ pub fn draw_app_ui_with_drive_busy(
                         ui_state.open_pod_scope_drive = None;
                         ui_state.open_facet_popup = None;
                         ui_state.open_unattrib_facet_popup = None;
-                        ui_state.active_view = match ui_state.active_view {
-                            ActiveView::Main => ActiveView::Settings,
-                            ActiveView::Settings | ActiveView::Dependencies => ActiveView::Main,
-                        };
+                        ui_state.active_view = primary_target;
+                    }
+
+                    let (cleanup_lbl, cleanup_target, cleanup_w) = match ui_state.active_view {
+                        ActiveView::Cleanup => ("Back to Apps", ActiveView::Main, 96.0),
+                        ActiveView::Main | ActiveView::Dependencies | ActiveView::Settings => {
+                            ("Cleanup", ActiveView::Cleanup, 76.0)
+                        }
+                    };
+                    if draw_z_button(
+                        ui,
+                        cleanup_lbl,
+                        Vec2::new(cleanup_w, HEADER_CONTROL_H),
+                        12.0,
+                        RADIUS_CONTROL,
+                        true,
+                        false,
+                        ButtonVariant::SecondaryOutline,
+                        &pal,
+                    )
+                    .clicked()
+                    {
+                        ui_state.open_reverse_dep_id = None;
+                        ui_state.open_pod_scope_drive = None;
+                        ui_state.open_facet_popup = None;
+                        ui_state.open_unattrib_facet_popup = None;
+                        ui_state.active_view = cleanup_target;
                     }
 
                     let rescan_lbl = if scanning {
@@ -5349,6 +5378,17 @@ pub fn draw_app_ui_with_drive_busy(
                     emit,
                 );
             }
+        }
+        ActiveView::Cleanup => {
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::none()
+                        .fill(Color32::TRANSPARENT)
+                        .inner_margin(Margin::symmetric(SPACE_16, SPACE_8)),
+                )
+                .show(ctx, |ui| {
+                    draw_cleanup_view(ui, ui_state, report, &pal);
+                });
         }
         ActiveView::Settings => {
             egui::CentralPanel::default()
@@ -8768,6 +8808,217 @@ fn draw_dependencies_view(
         });
 }
 
+fn draw_cleanup_view(
+    ui: &mut egui::Ui,
+    ui_state: &mut StorageUiState,
+    report: Option<&ScanReport>,
+    pal: &ThemePalette,
+) {
+    let summary = report.map(aggregate_cleanup);
+    let (title_font, _) = prop_strong_font(ui_state.has_prop_strong, 16.0);
+    draw_split_row(
+        ui,
+        HEADER_CONTROL_H,
+        420.0,
+        Sense::hover(),
+        |ui| {
+            ui.label(RichText::new("Cleanup").font(title_font).color(pal.text));
+        },
+        |ui| {
+            if let Some(ref sum) = summary {
+                ui.spacing_mut().item_spacing.x = SPACE_8;
+                paint_status_chip(
+                    ui,
+                    StatusKind::Warning,
+                    &format!(
+                        "Self-rebuilding · {} ({})",
+                        format_size_2dec(sum.yellow_total_bytes),
+                        sum.yellow_rows.len()
+                    ),
+                    pal,
+                );
+                paint_status_chip(
+                    ui,
+                    StatusKind::Success,
+                    &format!(
+                        "Reclaimable · {} ({})",
+                        format_size_2dec(sum.green_reclaimable_bytes),
+                        sum.green_rows.len()
+                    ),
+                    pal,
+                );
+            }
+        },
+    );
+    ui.label(
+        RichText::new("Read-only classification · no files are modified or deleted")
+            .size(11.5)
+            .color(pal.muted),
+    );
+    ui.add_space(SPACE_8);
+
+    let Some(summary) = summary else {
+        draw_crisp_frame(
+            ui,
+            pal.panel,
+            pal.border,
+            RADIUS_PANEL,
+            Margin::same(SPACE_16),
+            |ui| {
+                ui.set_width((ui.available_width() - SCROLL_GUTTER_W).max(200.0));
+                ui.label(
+                    RichText::new(
+                        "No cached scan on disk — click Rescan to classify cache and temp locations.",
+                    )
+                    .size(13.0)
+                    .color(pal.muted),
+                );
+            },
+        );
+        return;
+    };
+
+    let has_prop_strong = ui_state.has_prop_strong;
+    draw_synced_scroll_area(ui, "cleanup_view_scroll", None, [false, false], pal, pal.bg, |ui| {
+        draw_cleanup_group(
+            ui,
+            StatusKind::Success,
+            "GREEN",
+            "Worth deleting · Reclaimable",
+            "Reclaimable",
+            "Safe to delete — junk, temp, and installer leftovers where freed space stays freed.",
+            "No GREEN reclaimable locations found in the current scan.",
+            &summary.green_rows,
+            summary.green_reclaimable_bytes,
+            has_prop_strong,
+            pal,
+        );
+        ui.add_space(SPACE_12);
+        draw_cleanup_group(
+            ui,
+            StatusKind::Warning,
+            "YELLOW",
+            "Self-rebuilding · Not counted in reclaimable",
+            "Self-rebuilding",
+            "Safe to delete, but rebuilt automatically through ordinary use at comparable size or with shader, index, or download rebuild cost. Never counted in reclaimable.",
+            "No YELLOW self-rebuilding locations found in the current scan.",
+            &summary.yellow_rows,
+            summary.yellow_total_bytes,
+            has_prop_strong,
+            pal,
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_cleanup_group(
+    ui: &mut egui::Ui,
+    kind: StatusKind,
+    chip_label: &str,
+    heading: &str,
+    total_label: &str,
+    description: &str,
+    empty_msg: &str,
+    rows: &[CleanupRow],
+    total_bytes: u64,
+    has_prop_strong: bool,
+    pal: &ThemePalette,
+) {
+    let (heading_font, _) = prop_strong_font(has_prop_strong, 13.5);
+    let (owner_font, _) = prop_strong_font(has_prop_strong, 12.5);
+    draw_crisp_frame(
+        ui,
+        pal.panel,
+        pal.border,
+        RADIUS_PANEL,
+        Margin::same(SPACE_12),
+        |ui| {
+            ui.set_width((ui.available_width() - SCROLL_GUTTER_W).max(240.0));
+            draw_split_row(
+                ui,
+                22.0,
+                220.0,
+                Sense::hover(),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_8;
+                    paint_status_chip(ui, kind, chip_label, pal);
+                    ui.label(
+                        RichText::new(heading)
+                            .font(heading_font.clone())
+                            .color(pal.text),
+                    );
+                    let count_str = if rows.len() == 1 {
+                        "1 location".to_string()
+                    } else {
+                        format!("{} locations", rows.len())
+                    };
+                    ui.label(RichText::new(count_str).size(11.5).color(pal.muted));
+                },
+                |ui| {
+                    draw_right_aligned_size(ui, total_bytes, 13.5, pal.text, true);
+                    ui.add_space(SPACE_8);
+                    ui.label(RichText::new(total_label).size(11.5).color(pal.muted));
+                },
+            );
+            ui.add_space(SPACE_4);
+            ui.add(egui::Label::new(RichText::new(description).size(11.0).color(pal.muted)).wrap());
+            ui.add_space(SPACE_8);
+            if rows.is_empty() {
+                ui.label(RichText::new(empty_msg).size(12.0).color(pal.muted));
+            } else {
+                ui.spacing_mut().item_spacing.y = SPACE_4;
+                for row in rows {
+                    egui::Frame::none()
+                        .fill(pal.panel_alt)
+                        .rounding(Rounding::same(RADIUS_PILL))
+                        .inner_margin(Margin::same(SPACE_8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            draw_split_row(
+                                ui,
+                                SUB_LINE1_H,
+                                SIZE_COL_W,
+                                Sense::hover(),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = SPACE_8;
+                                    paint_status_chip(ui, kind, chip_label, pal);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&row.owner)
+                                                .font(owner_font.clone())
+                                                .color(pal.text),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                                |ui| {
+                                    draw_right_aligned_size(ui, row.bytes, 12.5, pal.text, true);
+                                },
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&row.path)
+                                        .font(FontId::new(11.0, FontFamily::Monospace))
+                                        .color(pal.muted),
+                                )
+                                .wrap(),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&row.reason)
+                                        .size(11.5)
+                                        .color(pal.muted),
+                                )
+                                .wrap(),
+                            );
+                        });
+                }
+            }
+        },
+    );
+}
+
 fn draw_reverse_group_header(
     ui: &mut egui::Ui,
     dep: &ReverseDependencyEntry,
@@ -10634,6 +10885,8 @@ mod tests {
                         basis_detail: None,
                         no_touch: None,
                         drive_letter: 'C',
+                        cache_class: None,
+                        cache_reason: None,
                     },
                     BreakdownItem {
                         path: "C:\\Users\\Win\\AppData\\Roaming\\discord".into(),
@@ -10644,6 +10897,8 @@ mod tests {
                         basis_detail: None,
                         no_touch: None,
                         drive_letter: 'C',
+                        cache_class: None,
+                        cache_reason: None,
                     },
                 ],
                 carved_out_apps: vec![],
@@ -10674,6 +10929,8 @@ mod tests {
                 basis_detail: None,
                 no_touch: None,
                 drive_letter: 'C',
+                cache_class: None,
+                cache_reason: None,
             }],
             your_files_total_bytes: 10_000,
             windows_system: vec![SystemDriveBreakdown {
@@ -10695,6 +10952,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             }],
             unattributed_total_bytes: 5_000,
             reverse_dependencies: vec![ReverseDependencyEntry {
@@ -10718,6 +10977,7 @@ mod tests {
             applied_containers: None,
             applied_zones: None,
             catalog_source: "embedded".into(),
+            cache_zones_source: String::new(),
             warnings: vec![],
             evidence_curated_conflicts: vec![],
         };
@@ -10728,7 +10988,12 @@ mod tests {
         state.open_reverse_dep_id = Some("ea-app".into());
         let cfg = AppConfig::default();
 
-        for view in [ActiveView::Main, ActiveView::Dependencies, ActiveView::Settings] {
+        for view in [
+            ActiveView::Main,
+            ActiveView::Cleanup,
+            ActiveView::Dependencies,
+            ActiveView::Settings,
+        ] {
             state.active_view = view;
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1020.0, 720.0))),
@@ -10869,6 +11134,8 @@ mod tests {
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 }],
                 carved_out_apps: vec![],
                 dependencies: deps,
@@ -10927,6 +11194,7 @@ mod tests {
             applied_containers: None,
             applied_zones: None,
             catalog_source: "embedded".into(),
+            cache_zones_source: String::new(),
             warnings: vec![],
             evidence_curated_conflicts: vec![],
         };
@@ -11033,6 +11301,8 @@ mod tests {
                     drive_letter: 'C',
                     zone_hint: None,
                     is_loose_files: false,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 UnattributedItem {
                     path: missing_dir.into(),
@@ -11040,6 +11310,8 @@ mod tests {
                     drive_letter: 'C',
                     zone_hint: None,
                     is_loose_files: false,
+                    cache_class: None,
+                    cache_reason: None,
                 },
             ],
             unattributed_total_bytes: 10_000,
@@ -11048,6 +11320,7 @@ mod tests {
             applied_containers: None,
             applied_zones: None,
             catalog_source: "embedded".into(),
+            cache_zones_source: String::new(),
             warnings: vec![],
             evidence_curated_conflicts: vec![],
         };
@@ -11253,6 +11526,8 @@ mod tests {
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 }],
                 carved_out_apps: vec!["Child App".into()],
             dependencies: vec![],
@@ -11285,6 +11560,7 @@ mod tests {
             applied_containers: None,
             applied_zones: None,
             catalog_source: "embedded".into(),
+            cache_zones_source: String::new(),
             warnings: vec![],
             evidence_curated_conflicts: vec![],
         };
@@ -11469,6 +11745,8 @@ mod tests {
                     basis_detail: Some("layout rule: Apps".into()),
                     no_touch: None,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 }],
                 carved_out_apps: vec!["Child App".into()],
             dependencies: vec![],
@@ -11490,6 +11768,7 @@ mod tests {
             applied_containers: Some(containers),
             applied_zones: Some(zones),
             catalog_source: "embedded".into(),
+            cache_zones_source: String::new(),
             warnings: vec![],
             evidence_curated_conflicts: vec![],
         };
@@ -11657,6 +11936,8 @@ mod tests {
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 BreakdownItem {
                     path: missing_loc.to_string(),
@@ -11667,6 +11948,8 @@ mod tests {
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 },
             ],
             carved_out_apps: vec!["Child App".into()],
@@ -11716,6 +11999,8 @@ mod tests {
             basis_detail: None,
             no_touch: None,
             drive_letter: 'D',
+            cache_class: None,
+            cache_reason: None,
         });
         report.apps[0].total_bytes = 5_000_100_000;
 
@@ -11815,6 +12100,8 @@ mod tests {
                 zone_hint: None,
                 drive_letter: 'C',
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             });
         }
         for (w, h, budget) in [
@@ -12121,6 +12408,8 @@ mod tests {
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 }],
                 dependencies: vec![],
                 carved_out_apps: vec![],
@@ -12167,6 +12456,7 @@ mod tests {
             applied_containers: None,
             applied_zones: None,
             catalog_source: "embedded".into(),
+            cache_zones_source: String::new(),
             warnings: vec![],
             evidence_curated_conflicts: vec![],
         }
@@ -13043,6 +13333,8 @@ mod tests {
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 }],
                 dependencies: vec![],
                 carved_out_apps: vec![],
@@ -13101,6 +13393,8 @@ mod tests {
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
                 }],
                 dependencies: vec![],
                 carved_out_apps: vec![],
@@ -13645,6 +13939,241 @@ mod tests {
                 assert!(!is_solid_color_at(bx1 - 1.5, b_mid_y, pal.border), "btn right -1.5 ({mode:?} ppp={ppp})");
                 assert!(!is_solid_color_at(bx1 + 0.5, b_mid_y, pal.border), "btn right +0.5 ({mode:?} ppp={ppp})");
                 assert!(!is_solid_color_at(b_mid_x, b_mid_y, pal.panel), "btn interior should be transparent ({mode:?} ppp={ppp})");
+            }
+        }
+    }
+
+    #[test]
+    fn cleanup_view_renders_green_reclaimable_and_yellow_groups_without_action_controls() {
+        fn collect_texts_with_pos(
+            shape: &egui::Shape,
+            out: &mut Vec<(String, Rect, Color32)>,
+        ) {
+            match shape {
+                egui::Shape::Text(ts) => {
+                    let r = ts.galley.rect.translate(ts.pos.to_vec2());
+                    let col = ts
+                        .override_text_color
+                        .or_else(|| ts.galley.job.sections.first().map(|s| s.format.color))
+                        .unwrap_or(ts.fallback_color);
+                    out.push((ts.galley.text().to_owned(), r, col));
+                }
+                egui::Shape::Vec(vec) => {
+                    for s in vec {
+                        collect_texts_with_pos(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn has_solid_fill_at(shape: &egui::Shape, pt: Pos2, col: Color32) -> bool {
+            match shape {
+                egui::Shape::Mesh(m) => m.indices.chunks_exact(3).any(|tri| {
+                    let v0 = m.vertices[tri[0] as usize];
+                    let v1 = m.vertices[tri[1] as usize];
+                    let v2 = m.vertices[tri[2] as usize];
+                    v0.color == col
+                        && v1.color == col
+                        && v2.color == col
+                        && point_in_tri(pt, [v0.pos, v1.pos, v2.pos])
+                }),
+                egui::Shape::Vec(vec) => vec.iter().any(|s| has_solid_fill_at(s, pt, col)),
+                _ => false,
+            }
+        }
+
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let (mut report, cfg_base) = make_synthetic_report_for_drives(2);
+        report.apps = vec![
+            AttributedApp {
+                id: "reg:nvidia".into(),
+                display_name: "NVIDIA Graphics Driver".into(),
+                publishers: vec!["NVIDIA Corporation".into()],
+                install_location: None,
+                total_bytes: GIB,
+                previous_bytes: None,
+                growth: GrowthDelta::NoBaseline,
+                per_drive_growth: Default::default(),
+                no_touch: None,
+                bases: vec![AttributionBasis::Token],
+                items: vec![BreakdownItem {
+                    path: r"C:\ProgramData\NVIDIA Corporation\Downloader".into(),
+                    bytes: GIB,
+                    zone: Some(ZoneKind::Green),
+                    qualifier: None,
+                    basis: Some(AttributionBasis::Token),
+                    basis_detail: None,
+                    no_touch: None,
+                    drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
+                }],
+                carved_out_apps: vec![],
+                dependencies: vec![],
+                display_icon: None,
+                icon_rgba: None,
+                category: AppCategory::Utilities,
+                category_basis: "rule".into(),
+            },
+            AttributedApp {
+                id: "reg:discord".into(),
+                display_name: "Discord".into(),
+                publishers: vec!["Discord Inc.".into()],
+                install_location: None,
+                total_bytes: 8 * GIB,
+                previous_bytes: None,
+                growth: GrowthDelta::NoBaseline,
+                per_drive_growth: Default::default(),
+                no_touch: None,
+                bases: vec![AttributionBasis::ExactName],
+                items: vec![BreakdownItem {
+                    path: r"C:\Users\Win\AppData\Roaming\discord\Cache".into(),
+                    bytes: 8 * GIB,
+                    zone: Some(ZoneKind::Red),
+                    qualifier: None,
+                    basis: Some(AttributionBasis::ExactName),
+                    basis_detail: None,
+                    no_touch: None,
+                    drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
+                }],
+                carved_out_apps: vec![],
+                dependencies: vec![],
+                display_icon: None,
+                icon_rgba: None,
+                category: AppCategory::Communication,
+                category_basis: "rule".into(),
+            },
+        ];
+        report.shared_caches = vec![BreakdownItem {
+            path: r"C:\Users\Win\AppData\Local\Temp".into(),
+            bytes: 2 * GIB,
+            zone: Some(ZoneKind::Green),
+            qualifier: None,
+            basis: None,
+            basis_detail: None,
+            no_touch: None,
+            drive_letter: 'C',
+            cache_class: None,
+            cache_reason: None,
+        }];
+        report.shared_caches_total_bytes = 2 * GIB;
+        y_core::cache_zones::classify_report_cache_zones(&mut report);
+
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let mut cfg = cfg_base.clone();
+            cfg.theme_mode = mode;
+            let pal = ThemePalette::from_config(mode, cfg.theme_preset, cfg.theme_custom_rgb);
+            let ctx = egui::Context::default();
+            configure_fonts_and_theme_with(&ctx, mode, cfg.theme_preset, cfg.theme_custom_rgb);
+            let mut st = StorageUiState::from_config(&cfg);
+
+            // 1. Main view masthead shows "Cleanup" as SecondaryOutline
+            st.active_view = ActiveView::Main;
+            let main_out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 820.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui(
+                        c,
+                        &mut st,
+                        &cfg,
+                        Some(&report),
+                        false,
+                        None,
+                        r"C:\Windows",
+                        &mut |_| {},
+                    );
+                },
+            );
+            let mut main_texts = Vec::new();
+            for cs in &main_out.shapes {
+                collect_texts_with_pos(&cs.shape, &mut main_texts);
+            }
+            let cleanup_btn = main_texts
+                .iter()
+                .find(|(t, _, _)| t == "Cleanup")
+                .expect("Cleanup button in Main masthead");
+            assert_eq!(cleanup_btn.2, pal.text);
+            assert!(!main_out.shapes.iter().any(|cs| {
+                has_solid_fill_at(&cs.shape, cleanup_btn.1.center(), pal.accent_fill)
+            }));
+
+            // 2. Cleanup view shows GREEN reclaimable first, YELLOW separate below, no action controls
+            st.active_view = ActiveView::Cleanup;
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 900.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui(
+                        c,
+                        &mut st,
+                        &cfg,
+                        Some(&report),
+                        false,
+                        None,
+                        r"C:\Windows",
+                        &mut |_| {},
+                    );
+                },
+            );
+            let mut texts = Vec::new();
+            for cs in &out.shapes {
+                collect_texts_with_pos(&cs.shape, &mut texts);
+            }
+            let find_y = |needle: &str| -> f32 {
+                texts
+                    .iter()
+                    .find(|(t, _, _)| t.contains(needle))
+                    .unwrap_or_else(|| panic!("missing '{needle}' in Cleanup view ({mode:?})"))
+                    .1
+                    .min
+                    .y
+            };
+
+            assert!(
+                texts.iter().any(|(t, _, col)| t == "Reclaimable · 3.00 GB (2)" && *col == pal.status_green),
+                "missing GREEN reclaimable summary pill ({mode:?})"
+            );
+            assert!(
+                texts.iter().any(|(t, _, col)| t == "Self-rebuilding · 8.00 GB (1)" && *col == pal.status_amber),
+                "missing YELLOW self-rebuilding summary pill ({mode:?})"
+            );
+            assert!(
+                !texts.iter().any(|(t, _, _)| t.contains("11.00 GB")),
+                "YELLOW bytes must never be summed into reclaimable ({mode:?})"
+            );
+
+            let y_green = find_y("Worth deleting · Reclaimable");
+            let y_yellow = find_y("Self-rebuilding · Not counted in reclaimable");
+            assert!(y_green < y_yellow, "GREEN group must appear above YELLOW group");
+
+            // Descending size order inside GREEN group: 2.00 GB Temp before 1.00 GB NVIDIA Downloader
+            let y_temp = find_y(r"C:\Users\Win\AppData\Local\Temp");
+            let y_nv = find_y(r"C:\ProgramData\NVIDIA Corporation\Downloader");
+            assert!(y_temp < y_nv, "expected descending size order in GREEN group");
+
+            // Owner, path, class chip colors, and verbatim catalog reasons rendered
+            assert!(texts.iter().any(|(t, _, _)| t == "Shared & system caches"));
+            assert!(texts.iter().any(|(t, _, _)| t == "NVIDIA Graphics Driver"));
+            assert!(texts.iter().any(|(t, _, _)| t == "Discord"));
+            assert!(texts.iter().any(|(t, _, _)| t.contains(r"C:\Users\Win\AppData\Roaming\discord\Cache")));
+            assert!(texts.iter().any(|(t, _, col)| t == "GREEN" && *col == pal.status_green));
+            assert!(texts.iter().any(|(t, _, col)| t == "YELLOW" && *col == pal.status_amber));
+            assert!(texts.iter().any(|(t, _, _)| t.contains("NVIDIA driver download leftovers")));
+            assert!(texts.iter().any(|(t, _, _)| t.contains("Discord HTTP and media cache")));
+
+            // No deletion / row action controls anywhere in Cleanup view
+            for forbidden in ["Delete", "Remove", "Clean", "Locate"] {
+                assert!(
+                    !texts.iter().any(|(t, _, _)| t == forbidden),
+                    "unexpected row action control '{forbidden}' in Cleanup view ({mode:?})"
+                );
             }
         }
     }

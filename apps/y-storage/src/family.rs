@@ -972,6 +972,8 @@ mod tests {
                 basis_detail: None,
                 no_touch,
                 drive_letter: 'C',
+                cache_class: None,
+                cache_reason: None,
             }],
             carved_out_apps: Vec::new(),
             dependencies: deps,

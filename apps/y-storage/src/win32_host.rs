@@ -146,6 +146,10 @@ impl AppController {
                 );
                 updated = true;
             }
+            if rep.cache_zones_source.is_empty() {
+                y_core::cache_zones::classify_report_cache_zones(rep);
+                updated = true;
+            }
             if updated {
                 let _ = save_last_scan_atomic(&last_scan_path, rep);
             }

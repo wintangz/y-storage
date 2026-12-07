@@ -633,6 +633,8 @@ fn build_synthetic_screenshot_report(drive_count: usize) -> (ScanReport, AppConf
                 basis_detail: None,
                 no_touch: None,
                 drive_letter: *dl,
+                cache_class: None,
+                cache_reason: None,
             }],
             dependencies: vec![],
             carved_out_apps: vec![],
@@ -663,6 +665,8 @@ fn build_synthetic_screenshot_report(drive_count: usize) -> (ScanReport, AppConf
                 basis_detail: Some("layout rule: Games".to_string()),
                 no_touch: None,
                 drive_letter: 'D',
+                cache_class: None,
+                cache_reason: None,
             }],
             dependencies: vec![],
             carved_out_apps: vec![],
@@ -680,6 +684,8 @@ fn build_synthetic_screenshot_report(drive_count: usize) -> (ScanReport, AppConf
         drive_letter: 'C',
         zone_hint: Some(ZoneKind::Red),
         is_loose_files: false,
+        cache_class: None,
+        cache_reason: None,
     }];
     let unattrib_total: u64 = unattributed.iter().map(|u| u.bytes).sum();
 
@@ -780,6 +786,7 @@ fn build_synthetic_screenshot_report(drive_count: usize) -> (ScanReport, AppConf
         applied_containers: Some(containers),
         applied_zones: Some(ZoneRulebook::default()),
         catalog_source: "synthetic-layout".to_string(),
+        cache_zones_source: String::new(),
         warnings: vec![],
         evidence_curated_conflicts: vec![],
     };
@@ -1229,6 +1236,9 @@ fn render_screenshot_frame(
             }
             ui_state.open_reverse_dep_id = Some("ea-app".to_string());
         }
+        "cleanup" => {
+            ui_state.active_view = ActiveView::Cleanup;
+        }
         "settings" => {
             ui_state.active_view = ActiveView::Settings;
         }
@@ -1546,6 +1556,9 @@ fn render_screenshot(
             &mut report,
             y_platform_windows::paths::has_game_manifest_dir,
         );
+    }
+    if report.cache_zones_source.is_empty() {
+        y_core::cache_zones::classify_report_cache_zones(&mut report);
     }
 
     if view == "centering-zoom-200" {

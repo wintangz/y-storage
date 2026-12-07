@@ -809,6 +809,8 @@ mod tests {
                 basis_detail: None,
                 no_touch,
                 drive_letter: dl,
+                cache_class: None,
+                cache_reason: None,
             })
             .collect();
         AttributedApp {
@@ -1266,6 +1268,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"C:\ProgramData\Microsoft\Shared".into(),
@@ -1273,6 +1277,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"C:\Users\Win\AppData\Roaming\zeta_cache".into(),
@@ -1280,6 +1286,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
         ];
 
@@ -1433,6 +1441,7 @@ mod tests {
             reverse_dependencies: vec![],
             installed_registry_names: vec![],
             catalog_source: String::new(),
+            cache_zones_source: String::new(),
             warnings: vec![],
             applied_containers: None,
             applied_zones: None,
@@ -1457,6 +1466,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"C:\Users\Win\AppData\Roaming\UserBenchmark".into(),
@@ -1464,6 +1475,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"C:\Users\Win\AppData\LocalLow\CampfireStudio".into(),
@@ -1471,6 +1484,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"C:\ProgramData\USOShared".into(),
@@ -1478,6 +1493,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"C:\Program Files\IIS".into(),
@@ -1485,6 +1502,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Body),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"C:\Users\Win\onecoremsvsmon".into(),
@@ -1492,6 +1511,8 @@ mod tests {
                 drive_letter: 'C',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
             UnattributedItem {
                 path: r"D:\Media".into(),
@@ -1499,6 +1520,8 @@ mod tests {
                 drive_letter: 'D',
                 zone_hint: Some(ZoneKind::Red),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             },
         ];
 
@@ -1569,6 +1592,8 @@ mod tests {
                 basis_detail: None,
                 no_touch: None,
                 drive_letter: 'C',
+                cache_class: None,
+                cache_reason: None,
             },
             BreakdownItem {
                 path: r"D:\Games\GiantOnD".into(),
@@ -1579,6 +1604,8 @@ mod tests {
                 basis_detail: None,
                 no_touch: None,
                 drive_letter: 'D',
+                cache_class: None,
+                cache_reason: None,
             },
         ];
 

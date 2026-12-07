@@ -302,6 +302,8 @@ pub fn attribute_scan_with_options(
                         basis_detail: None,
                         no_touch: Some(NoTouchCategory::SystemRuntime),
                         drive_letter: d_letter,
+                        cache_class: None,
+                        cache_reason: None,
                     });
                 continue;
             }
@@ -316,6 +318,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 });
                 continue;
             }
@@ -342,6 +346,8 @@ pub fn attribute_scan_with_options(
                         basis_detail: None,
                         no_touch: Some(NoTouchCategory::Registry),
                         drive_letter: d_letter,
+                        cache_class: None,
+                        cache_reason: None,
                     },
                     AttributionBasis::Token,
                 );
@@ -363,6 +369,8 @@ pub fn attribute_scan_with_options(
                             basis_detail: Some(os_label.to_string()),
                             no_touch: Some(NoTouchCategory::SystemRuntime),
                             drive_letter: d_letter,
+                            cache_class: None,
+                            cache_reason: None,
                         });
                     continue;
                 }
@@ -394,6 +402,8 @@ pub fn attribute_scan_with_options(
                 basis_detail: None,
                 no_touch: None,
                 drive_letter: d_letter,
+                cache_class: None,
+                cache_reason: None,
             });
             continue;
         }
@@ -414,6 +424,8 @@ pub fn attribute_scan_with_options(
                 basis_detail: None,
                 no_touch: None,
                 drive_letter: d_letter,
+                cache_class: None,
+                cache_reason: None,
             });
             continue;
         }
@@ -443,6 +455,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 basis,
             );
@@ -469,6 +483,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 m_basis,
             );
@@ -490,6 +506,8 @@ pub fn attribute_scan_with_options(
                         basis_detail: None,
                         no_touch: nt,
                         drive_letter: d_letter,
+                        cache_class: None,
+                        cache_reason: None,
                     },
                     AttributionBasis::SteamManifest,
                 );
@@ -523,6 +541,8 @@ pub fn attribute_scan_with_options(
                             basis_detail: None,
                             no_touch: nt,
                             drive_letter: d_letter,
+                            cache_class: None,
+                            cache_reason: None,
                         },
                         AttributionBasis::Token,
                     );
@@ -548,6 +568,8 @@ pub fn attribute_scan_with_options(
                         basis_detail: None,
                         no_touch: nt,
                         drive_letter: d_letter,
+                        cache_class: None,
+                        cache_reason: None,
                     },
                     basis,
                 );
@@ -560,6 +582,8 @@ pub fn attribute_scan_with_options(
                 drive_letter: d_letter,
                 zone_hint: Some(zone),
                 is_loose_files: true,
+                cache_class: None,
+                cache_reason: None,
             });
             continue;
         }
@@ -592,6 +616,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: Some("manual pin: App".to_string()),
                     no_touch: None,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::ManualPin,
             );
@@ -607,6 +633,8 @@ pub fn attribute_scan_with_options(
                 drive_letter: d_letter,
                 zone_hint: Some(zone),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             });
             continue;
         }
@@ -620,6 +648,8 @@ pub fn attribute_scan_with_options(
                 drive_letter: d_letter,
                 zone_hint: Some(zone),
                 is_loose_files: false,
+                cache_class: None,
+                cache_reason: None,
             });
             continue;
         }
@@ -681,6 +711,8 @@ pub fn attribute_scan_with_options(
                             basis_detail: Some(claim.basis_detail),
                             no_touch: nt,
                             drive_letter: d_letter,
+                            cache_class: None,
+                            cache_reason: None,
                         },
                         claim.basis,
                     );
@@ -712,6 +744,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::Token,
             );
@@ -734,6 +768,8 @@ pub fn attribute_scan_with_options(
                         basis_detail: None,
                         no_touch: nt,
                         drive_letter: d_letter,
+                        cache_class: None,
+                        cache_reason: None,
                     },
                     AttributionBasis::PublisherProduct,
                 );
@@ -747,6 +783,8 @@ pub fn attribute_scan_with_options(
                     drive_letter: d_letter,
                     zone_hint: Some(zone),
                     is_loose_files: false,
+                    cache_class: None,
+                    cache_reason: None,
                 });
                 continue;
             }
@@ -768,6 +806,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::ExactName,
             );
@@ -797,6 +837,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::Token,
             );
@@ -818,6 +860,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::Publisher,
             );
@@ -845,6 +889,8 @@ pub fn attribute_scan_with_options(
                         basis_detail: None,
                         no_touch: nt,
                         drive_letter: d_letter,
+                        cache_class: None,
+                        cache_reason: None,
                     },
                     AttributionBasis::PackageFallback,
                 );
@@ -863,6 +909,8 @@ pub fn attribute_scan_with_options(
                 basis_detail: None,
                 no_touch: None,
                 drive_letter: d_letter,
+                cache_class: None,
+                cache_reason: None,
             });
             continue;
         }
@@ -889,6 +937,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::StandaloneFolder,
             );
@@ -923,6 +973,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::StandaloneFolder,
             );
@@ -950,6 +1002,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::StandaloneFolder,
             );
@@ -977,6 +1031,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: None,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 AttributionBasis::StandaloneFolder,
             );
@@ -1027,6 +1083,8 @@ pub fn attribute_scan_with_options(
                             basis_detail: Some(reunion_detail),
                             no_touch: None,
                             drive_letter: d_letter,
+                            cache_class: None,
+                            cache_reason: None,
                         },
                         AttributionBasis::CompanionReunion,
                     );
@@ -1064,6 +1122,8 @@ pub fn attribute_scan_with_options(
                         basis_detail: Some(detail),
                         no_touch: None,
                         drive_letter: d_letter,
+                        cache_class: None,
+                        cache_reason: None,
                     },
                     basis,
                 );
@@ -1092,6 +1152,8 @@ pub fn attribute_scan_with_options(
                     basis_detail: None,
                     no_touch: nt,
                     drive_letter: d_letter,
+                    cache_class: None,
+                    cache_reason: None,
                 },
                 basis,
             );
@@ -1106,6 +1168,8 @@ pub fn attribute_scan_with_options(
             drive_letter: d_letter,
             zone_hint: Some(zone),
             is_loose_files: false,
+            cache_class: None,
+            cache_reason: None,
         });
     }
 
@@ -1310,7 +1374,7 @@ pub fn attribute_scan_with_options(
 
     let _ = path_drive_letter; // referenced via model helpers
 
-    ScanReport {
+    let mut report = ScanReport {
         scan_timestamp_unix: timestamp_unix,
         scan_timestamp_display: timestamp_display,
         duration_ms,
@@ -1328,11 +1392,14 @@ pub fn attribute_scan_with_options(
         reverse_dependencies: Vec::new(),
         installed_registry_names,
         catalog_source: String::new(),
+        cache_zones_source: String::new(),
         warnings: Vec::new(),
         applied_containers: options.containers.cloned(),
         applied_zones: Some(effective_zones),
         evidence_curated_conflicts,
-    }
+    };
+    crate::cache_zones::classify_report_cache_zones(&mut report);
+    report
 }
 
 /// Merges a single-drive scan (`refreshed_drive`) into `base_report` without touching other drives'
@@ -1584,6 +1651,11 @@ pub fn merge_drive_rescan(
         } else {
             single_drive_report.catalog_source
         },
+        cache_zones_source: if single_drive_report.cache_zones_source.is_empty() {
+            base_report.cache_zones_source.clone()
+        } else {
+            single_drive_report.cache_zones_source
+        },
         warnings: single_drive_report.warnings,
         applied_containers: single_drive_report
             .applied_containers
@@ -1610,6 +1682,7 @@ pub fn merge_drive_rescan(
         }
     }
 
+    crate::cache_zones::classify_report_cache_zones(&mut merged);
     merged
 }
 

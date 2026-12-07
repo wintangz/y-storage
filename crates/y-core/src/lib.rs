@@ -1,5 +1,6 @@
 pub mod attribution;
 pub mod cache;
+pub mod cache_zones;
 pub mod categories;
 pub mod config;
 pub mod dependencies;
