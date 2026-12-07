@@ -1542,7 +1542,7 @@ impl PendingConfirmation {
             Self::RemoveRootZone { .. } => "Remove root zone rule?".to_owned(),
             Self::RemoveExplicitZone { .. } => "Remove explicit folder zone?".to_owned(),
             Self::RemoveManualPin { .. } => "Remove manual pin?".to_owned(),
-            Self::ResetRulebookDefaults => "Reset zone rulebook?".to_owned(),
+            Self::ResetRulebookDefaults => "Reset rulebook?".to_owned(),
             Self::ResetAllSettings => "Reset all settings?".to_owned(),
             Self::RescanAll => "Rescan enabled drives?".to_owned(),
             Self::RescanDrive(dl) => format!("Rescan Drive {}:\\?", dl.to_ascii_uppercase()),
@@ -1570,7 +1570,7 @@ impl PendingConfirmation {
                 path
             ),
             Self::ResetRulebookDefaults => {
-                "Restore Attribution Zone Rulebook to shipped defaults? Custom root zones, explicit folder zones, and manual pins will be cleared."
+                "Reset the Attribution Zone Rulebook to shipped defaults? Custom root zones, explicit folder zones, and manual pins will be cleared."
                     .to_owned()
             }
             Self::ResetAllSettings => {
@@ -1594,7 +1594,7 @@ impl PendingConfirmation {
             | Self::RemoveRootZone { .. }
             | Self::RemoveExplicitZone { .. }
             | Self::RemoveManualPin { .. } => "Remove",
-            Self::ResetRulebookDefaults => "Reset defaults",
+            Self::ResetRulebookDefaults => "Reset rulebook",
             Self::ResetAllSettings => "Reset all",
             Self::RescanAll | Self::RescanDrive(_) => "Rescan",
         }
@@ -1603,6 +1603,8 @@ impl PendingConfirmation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ButtonVariant {
+    PrimaryFilled,
+    #[cfg_attr(not(test), allow(dead_code))]
     PrimaryOutline,
     SecondaryOutline,
     SubtleOutline,
@@ -1905,6 +1907,7 @@ fn resolve_button_colors(
                 Color32::TRANSPARENT,
                 lerp_color(pal.bg, pal.muted, 0.55),
             ),
+            ButtonVariant::PrimaryFilled => (pal.widget, pal.border, pal.muted),
             ButtonVariant::PrimaryOutline
             | ButtonVariant::SecondaryOutline
             | ButtonVariant::DangerOutline => (Color32::TRANSPARENT, pal.border, pal.muted),
@@ -1912,6 +1915,9 @@ fn resolve_button_colors(
     }
     if pressed {
         return match variant {
+            ButtonVariant::PrimaryFilled => {
+                (pal.accent_fill_active, pal.accent_fill_active, pal.on_accent)
+            }
             ButtonVariant::SubtleOutline => (pal.widget_active, Color32::TRANSPARENT, pal.text),
             ButtonVariant::PrimaryOutline | ButtonVariant::SecondaryOutline => {
                 (pal.widget_active, pal.accent_border, pal.text)
@@ -1926,6 +1932,9 @@ fn resolve_button_colors(
     }
     if hovered {
         return match variant {
+            ButtonVariant::PrimaryFilled => {
+                (pal.accent_fill_hover, pal.accent_fill_hover, pal.on_accent)
+            }
             ButtonVariant::PrimaryOutline | ButtonVariant::SecondaryOutline => {
                 (pal.widget_hover, pal.accent_border, pal.accent_line)
             }
@@ -1941,9 +1950,14 @@ fn resolve_button_colors(
         };
     }
     if active_highlight {
-        return (pal.accent_soft_fill, pal.accent_border, pal.accent_line);
+        return if variant == ButtonVariant::PrimaryFilled {
+            (pal.accent_fill, pal.accent_fill, pal.on_accent)
+        } else {
+            (pal.accent_soft_fill, pal.accent_border, pal.accent_line)
+        };
     }
     match variant {
+        ButtonVariant::PrimaryFilled => (pal.accent_fill, pal.accent_fill, pal.on_accent),
         ButtonVariant::PrimaryOutline => (pal.accent_soft_fill, pal.accent_border, pal.accent_line),
         ButtonVariant::SecondaryOutline => (Color32::TRANSPARENT, pal.border, pal.text),
         ButtonVariant::SubtleOutline => (Color32::TRANSPARENT, Color32::TRANSPARENT, pal.muted),
@@ -1988,7 +2002,12 @@ fn draw_z_button(
 ) -> egui::Response {
     let h_pad = if variant == ButtonVariant::SubtleOutline && min_size.y <= 20.0 {
         3.0
-    } else if variant == ButtonVariant::PrimaryOutline && min_size.y <= 24.0 && min_size.x <= 52.0 {
+    } else if matches!(
+        variant,
+        ButtonVariant::PrimaryOutline | ButtonVariant::PrimaryFilled
+    ) && min_size.y <= 24.0
+        && min_size.x <= 52.0
+    {
         6.0
     } else if min_size.y <= 24.0 {
         SPACE_8
@@ -4075,7 +4094,7 @@ fn draw_drive_pods_grid(
                                         RADIUS_CONTROL,
                                         !busy_this_drive,
                                         false,
-                                        ButtonVariant::PrimaryOutline,
+                                        ButtonVariant::PrimaryFilled,
                                         pal,
                                     );
                                     if r_resp
@@ -4706,7 +4725,7 @@ pub fn draw_app_ui_with_drive_busy(
                         RADIUS_CONTROL,
                         !any_scan_active,
                         false,
-                        ButtonVariant::PrimaryOutline,
+                        ButtonVariant::PrimaryFilled,
                         &pal,
                     );
                     let rescan_tip = if scope_stale {
@@ -9718,6 +9737,23 @@ fn draw_rulebook_removable_chip(
     remove_clicked
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BuiltinRulebookChipStyle {
+    fill: Color32,
+    border: Color32,
+    lock_color: Color32,
+    text: Color32,
+}
+
+fn builtin_rulebook_chip_style(pal: &ThemePalette) -> BuiltinRulebookChipStyle {
+    BuiltinRulebookChipStyle {
+        fill: pal.panel_alt,
+        border: pal.border,
+        lock_color: pal.accent_line,
+        text: pal.text,
+    }
+}
+
 fn draw_rulebook_builtin_chip(
     ui: &mut egui::Ui,
     loc: BuiltinWindowsDefaultLocation,
@@ -9725,14 +9761,15 @@ fn draw_rulebook_builtin_chip(
     name_font: &FontId,
     pal: &ThemePalette,
 ) {
-    let galley = ui.fonts(|f| f.layout_no_wrap(loc.name.to_owned(), name_font.clone(), pal.text));
+    let style = builtin_rulebook_chip_style(pal);
+    let galley = ui.fonts(|f| f.layout_no_wrap(loc.name.to_owned(), name_font.clone(), style.text));
     let lock_w = 10.0_f32;
     let inner_w = (lock_w + SPACE_4 + galley.size().x).ceil();
     let chip_inner_h = 20.0_f32;
     draw_crisp_frame(
         ui,
-        pal.accent_soft_fill,
-        pal.accent_border,
+        style.fill,
+        style.border,
         RADIUS_CONTROL,
         Margin::symmetric(SPACE_8, SPACE_4),
         |ui| {
@@ -9745,18 +9782,18 @@ fn draw_rulebook_builtin_chip(
             ui.painter().rect_stroke(
                 shackle_rect,
                 Rounding::same(2.5),
-                Stroke::new(1.25_f32, pal.accent_line),
+                Stroke::new(1.25_f32, style.lock_color),
             );
             let body_rect = Rect::from_center_size(Pos2::new(cx, cy + 2.0), Vec2::new(7.5, 5.5));
             ui.painter()
-                .rect_filled(body_rect, Rounding::same(1.5), pal.accent_line);
+                .rect_filled(body_rect, Rounding::same(1.5), style.lock_color);
 
             let label_box = Rect::from_min_max(
                 Pos2::new(rect.min.x + lock_w + SPACE_4, rect.min.y),
                 rect.max,
             );
             let text_pos = optical_galley_pos(ui, label_box, &galley, None, false);
-            ui.painter().galley(text_pos, galley, pal.text);
+            ui.painter().galley(text_pos, galley, style.text);
             let _ = resp.on_hover_text(loc.resolved_path(sys_drive));
         },
     );
@@ -9796,8 +9833,8 @@ fn draw_rulebook_section(
             if draft.zones != ZoneRulebook::default()
                 && draw_z_button(
                     ui,
-                    "Reset defaults",
-                    Vec2::new(104.0, 24.0),
+                    "Reset rulebook",
+                    Vec2::new(112.0, 24.0),
                     11.5,
                     RADIUS_CONTROL,
                     true,
@@ -10475,7 +10512,7 @@ fn draw_confirmation_modal(
     let confirm_variant = if pending.is_destructive() {
         ButtonVariant::DangerOutline
     } else {
-        ButtonVariant::PrimaryOutline
+        ButtonVariant::PrimaryFilled
     };
 
     egui::Area::new(egui::Id::new("confirm_modal_dialog"))
@@ -11060,6 +11097,54 @@ mod tests {
         for preset in [ThemePresetChoice::Blue, ThemePresetChoice::Pink, ThemePresetChoice::Green] {
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 let pal = ThemePalette::from_config(mode, preset, default_custom_theme_rgb());
+
+                assert_eq!(
+                    resolve_button_colors(
+                        ButtonVariant::PrimaryFilled,
+                        true,
+                        false,
+                        false,
+                        false,
+                        &pal
+                    ),
+                    (pal.accent_fill, pal.accent_fill, pal.on_accent)
+                );
+                assert_eq!(
+                    resolve_button_colors(
+                        ButtonVariant::PrimaryFilled,
+                        true,
+                        false,
+                        true,
+                        false,
+                        &pal
+                    ),
+                    (pal.accent_fill_hover, pal.accent_fill_hover, pal.on_accent)
+                );
+                assert_eq!(
+                    resolve_button_colors(
+                        ButtonVariant::PrimaryFilled,
+                        true,
+                        true,
+                        true,
+                        false,
+                        &pal
+                    ),
+                    (pal.accent_fill_active, pal.accent_fill_active, pal.on_accent)
+                );
+                assert_eq!(
+                    resolve_button_colors(
+                        ButtonVariant::PrimaryFilled,
+                        false,
+                        false,
+                        false,
+                        false,
+                        &pal
+                    ),
+                    (pal.widget, pal.border, pal.muted)
+                );
+                assert!(crate::theme::contrast_ratio(pal.accent_fill, pal.on_accent) >= 4.5);
+                assert!(crate::theme::contrast_ratio(pal.accent_fill_hover, pal.on_accent) >= 4.5);
+                assert!(crate::theme::contrast_ratio(pal.accent_fill_active, pal.on_accent) >= 4.5);
 
                 assert_eq!(
                     resolve_button_colors(
@@ -11685,16 +11770,16 @@ mod tests {
         assert!(matches!(is_new.kind, DeltaCellKind::NewPill));
 
         let pod_colors = resolve_button_colors(
-            ButtonVariant::PrimaryOutline,
+            ButtonVariant::PrimaryFilled,
             true,
             false,
             false,
             false,
             &dark,
         );
-        assert_eq!(pod_colors.0, dark.accent_soft_fill);
-        assert_eq!(pod_colors.1, dark.accent_border);
-        assert_eq!(pod_colors.2, dark.accent_line);
+        assert_eq!(pod_colors.0, dark.accent_fill);
+        assert_eq!(pod_colors.1, dark.accent_fill);
+        assert_eq!(pod_colors.2, dark.on_accent);
 
         let dep_ctx = egui::Context::default();
         configure_fonts_and_theme(&dep_ctx, ThemeMode::Dark);
@@ -12616,6 +12701,111 @@ mod tests {
     }
 
     #[test]
+    fn masthead_and_pod_rescan_buttons_render_primary_filled_with_on_accent_ink() {
+        fn find_text_galleys(
+            shape: &egui::Shape,
+            needle: &str,
+            out: &mut Vec<(Rect, Color32)>,
+        ) {
+            match shape {
+                egui::Shape::Text(ts) if ts.galley.text() == needle => {
+                    let r = ts.galley.rect.translate(ts.pos.to_vec2());
+                    let col = ts
+                        .override_text_color
+                        .or_else(|| ts.galley.job.sections.first().map(|s| s.format.color))
+                        .unwrap_or(ts.fallback_color);
+                    out.push((r, col));
+                }
+                egui::Shape::Vec(vec) => {
+                    for s in vec {
+                        find_text_galleys(s, needle, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn has_solid_fill_at(shape: &egui::Shape, pt: Pos2, col: Color32) -> bool {
+            match shape {
+                egui::Shape::Mesh(m) => m.indices.chunks_exact(3).any(|tri| {
+                    let v0 = m.vertices[tri[0] as usize];
+                    let v1 = m.vertices[tri[1] as usize];
+                    let v2 = m.vertices[tri[2] as usize];
+                    v0.color == col
+                        && v1.color == col
+                        && v2.color == col
+                        && point_in_tri(pt, [v0.pos, v1.pos, v2.pos])
+                }),
+                egui::Shape::Vec(vec) => vec.iter().any(|s| has_solid_fill_at(s, pt, col)),
+                _ => false,
+            }
+        }
+
+        let (mut report, mut cfg_base) = make_synthetic_report_for_drives(2);
+        for d in &mut report.drives {
+            d.full_walk_enabled = true;
+            d.last_scanned_unix = Some(4_000);
+            d.last_scanned_display = Some("2026-11-27 18:10:00".into());
+        }
+        for t in &mut cfg_base.targets {
+            t.enabled = true;
+        }
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let mut cfg = cfg_base.clone();
+            cfg.theme_mode = mode;
+            let pal = ThemePalette::from_config(mode, cfg.theme_preset, cfg.theme_custom_rgb);
+            let ctx = egui::Context::default();
+            configure_fonts_and_theme_with(&ctx, mode, cfg.theme_preset, cfg.theme_custom_rgb);
+            let mut st = StorageUiState::from_config(&cfg);
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui(
+                        c,
+                        &mut st,
+                        &cfg,
+                        Some(&report),
+                        false,
+                        None,
+                        r"C:\Windows",
+                        &mut |_| {},
+                    );
+                },
+            );
+
+            let mut rescan_galleys = Vec::new();
+            let mut settings_galleys = Vec::new();
+            for cs in &out.shapes {
+                find_text_galleys(&cs.shape, "Rescan", &mut rescan_galleys);
+                find_text_galleys(&cs.shape, "Settings", &mut settings_galleys);
+            }
+            // Masthead Rescan + 2 drive pod Rescan buttons = 3 filled primaries
+            assert_eq!(rescan_galleys.len(), 3, "expected masthead + 2 pod Rescan buttons in {mode:?}");
+            for (rect, ink) in &rescan_galleys {
+                assert_eq!(*ink, pal.on_accent, "Rescan ink must be on_accent in {mode:?}");
+                assert!(
+                    out.shapes
+                        .iter()
+                        .any(|cs| has_solid_fill_at(&cs.shape, rect.center(), pal.accent_fill)),
+                    "Rescan button missing PrimaryFilled accent_fill in {mode:?}"
+                );
+            }
+            assert_eq!(settings_galleys.len(), 1);
+            assert_eq!(settings_galleys[0].1, pal.text, "Settings button must remain SecondaryOutline");
+            assert!(
+                !out.shapes.iter().any(|cs| has_solid_fill_at(
+                    &cs.shape,
+                    settings_galleys[0].0.center(),
+                    pal.accent_fill
+                )),
+                "Settings button must not carry PrimaryFilled fill"
+            );
+        }
+    }
+
+    #[test]
     fn settings_rulebook_windows_defaults_group_renders_without_remove_affordances() {
         fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
             match shape {
@@ -12628,6 +12818,52 @@ mod tests {
                 _ => {}
             }
         }
+        fn collect_chip_shape_colors(
+            shape: &egui::Shape,
+            region: Rect,
+            mesh_cols: &mut Vec<Color32>,
+            rect_cols: &mut Vec<Color32>,
+        ) {
+            match shape {
+                egui::Shape::Mesh(m) => {
+                    for v in &m.vertices {
+                        if v.color.a() > 0 && region.contains(v.pos) {
+                            mesh_cols.push(v.color);
+                        }
+                    }
+                }
+                egui::Shape::Rect(rs) if rs.rect.intersects(region) => {
+                    if rs.fill.a() > 0 {
+                        rect_cols.push(rs.fill);
+                    }
+                    if rs.stroke.color.a() > 0 {
+                        rect_cols.push(rs.stroke.color);
+                    }
+                }
+                egui::Shape::Vec(vec) => {
+                    for s in vec {
+                        collect_chip_shape_colors(s, region, mesh_cols, rect_cols);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn find_text_rect(shape: &egui::Shape, needle: &str) -> Option<Rect> {
+            match shape {
+                egui::Shape::Text(ts) if ts.galley.text() == needle => {
+                    Some(ts.galley.rect.translate(ts.pos.to_vec2()))
+                }
+                egui::Shape::Vec(vec) => {
+                    for s in vec {
+                        if let Some(r) = find_text_rect(s, needle) {
+                            return Some(r);
+                        }
+                    }
+                    None
+                }
+                _ => None,
+            }
+        }
 
         let (report, mut cfg) = make_synthetic_report_for_drives(2);
         cfg.zones = ZoneRulebook {
@@ -12635,50 +12871,113 @@ mod tests {
             explicit_zones: Vec::new(),
             pins: Vec::new(),
         };
-        let ctx = egui::Context::default();
-        configure_fonts_and_theme(&ctx, ThemeMode::Dark);
-        let mut st = StorageUiState::default();
-        st.active_view = ActiveView::Settings;
-        st.settings_section = SettingsSection::Rulebook;
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let mut mode_cfg = cfg.clone();
+            mode_cfg.theme_mode = mode;
+            let pal = ThemePalette::from_config(mode, mode_cfg.theme_preset, mode_cfg.theme_custom_rgb);
+            let chip_style = builtin_rulebook_chip_style(&pal);
+            assert_eq!(chip_style.fill, pal.panel_alt);
+            assert_eq!(chip_style.border, pal.border);
+            assert_eq!(chip_style.lock_color, pal.accent_line);
+            assert_eq!(chip_style.text, pal.text);
+            assert_eq!(chip_style.fill.r(), chip_style.fill.g());
+            assert_eq!(chip_style.fill.g(), chip_style.fill.b());
+            assert_eq!(chip_style.border.r(), chip_style.border.g());
+            assert_eq!(chip_style.border.g(), chip_style.border.b());
+            assert_ne!(chip_style.fill, pal.accent_soft_fill);
+            assert_ne!(chip_style.border, pal.accent_border);
 
-        let out = ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0))),
-                ..Default::default()
-            },
-            |c| {
-                draw_app_ui(
-                    c,
-                    &mut st,
-                    &cfg,
-                    Some(&report),
-                    false,
-                    None,
-                    r"C:\Windows",
-                    &mut |_| {},
+            let ctx = egui::Context::default();
+            configure_fonts_and_theme_with(&ctx, mode, mode_cfg.theme_preset, mode_cfg.theme_custom_rgb);
+            let mut st = StorageUiState::default();
+            st.active_view = ActiveView::Settings;
+            st.settings_section = SettingsSection::Rulebook;
+
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui(
+                        c,
+                        &mut st,
+                        &mode_cfg,
+                        Some(&report),
+                        false,
+                        None,
+                        r"C:\Windows",
+                        &mut |_| {},
+                    );
+                },
+            );
+            let mut texts = Vec::new();
+            for cs in &out.shapes {
+                collect_texts(&cs.shape, &mut texts);
+            }
+            assert!(texts.iter().any(|t| t == "Windows defaults"));
+            for loc in BUILTIN_WINDOWS_DEFAULT_LOCATIONS {
+                let text_rect = out
+                    .shapes
+                    .iter()
+                    .find_map(|cs| find_text_rect(&cs.shape, loc.name))
+                    .unwrap_or_else(|| panic!("missing built-in default {}", loc.name));
+                // Expand left to cover the lock glyph and all sides to cover the chip border/fill.
+                let chip_region = Rect::from_min_max(
+                    Pos2::new(text_rect.min.x - 24.0, text_rect.min.y - 8.0),
+                    Pos2::new(text_rect.max.x + 12.0, text_rect.max.y + 8.0),
                 );
-            },
-        );
-        let mut texts = Vec::new();
-        for cs in &out.shapes {
-            collect_texts(&cs.shape, &mut texts);
-        }
-        assert!(texts.iter().any(|t| t == "Windows defaults"));
-        for loc in BUILTIN_WINDOWS_DEFAULT_LOCATIONS {
+                let mut frame_colors = Vec::new();
+                let mut lock_colors = Vec::new();
+                for cs in &out.shapes {
+                    collect_chip_shape_colors(
+                        &cs.shape,
+                        chip_region,
+                        &mut frame_colors,
+                        &mut lock_colors,
+                    );
+                }
+                assert!(
+                    frame_colors.contains(&pal.panel_alt),
+                    "expected neutral panel_alt fill on '{}' chip in {mode:?}",
+                    loc.name
+                );
+                assert!(
+                    frame_colors.contains(&pal.border),
+                    "expected neutral border on '{}' chip in {mode:?}",
+                    loc.name
+                );
+                assert!(
+                    !frame_colors.contains(&pal.accent_soft_fill),
+                    "Windows-defaults chip frame '{}' must not use accent_soft_fill in {mode:?}",
+                    loc.name
+                );
+                assert!(
+                    !frame_colors.contains(&pal.accent_border)
+                        && !frame_colors.contains(&pal.accent_line),
+                    "Windows-defaults chip frame '{}' must not use accent border/line in {mode:?}",
+                    loc.name
+                );
+                assert!(
+                    !lock_colors.is_empty() && lock_colors.iter().all(|&c| c == pal.accent_line),
+                    "expected accent_line ONLY on '{}' lock marker in {mode:?}: {lock_colors:?}",
+                    loc.name
+                );
+            }
             assert!(
-                texts.iter().any(|t| t == loc.name),
-                "missing built-in default {}",
-                loc.name
+                !texts.iter().any(|t| t == "Remove"),
+                "Windows defaults must render with zero Remove affordances: {texts:?}"
             );
         }
-        assert!(
-            !texts.iter().any(|t| t == "Remove"),
-            "Windows defaults must render with zero Remove affordances: {texts:?}"
-        );
 
         // User rule with the same name as a built-in default must not be deduplicated.
         assert!(cfg.zones.add_root_zone("Users", ZoneRuleKind::PersonalFiles));
-        let out_dup = ctx.run(
+        let ctx_dup = egui::Context::default();
+        configure_fonts_and_theme(&ctx_dup, ThemeMode::Dark);
+        let mut st_dup = StorageUiState::default();
+        st_dup.active_view = ActiveView::Settings;
+        st_dup.settings_section = SettingsSection::Rulebook;
+        let out_dup = ctx_dup.run(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0))),
                 ..Default::default()
@@ -12686,7 +12985,7 @@ mod tests {
             |c| {
                 draw_app_ui(
                     c,
-                    &mut st,
+                    &mut st_dup,
                     &cfg,
                     Some(&report),
                     false,
@@ -12931,7 +13230,25 @@ mod tests {
                 texts.iter().any(|t| t == "Reset to defaults"),
                 "missing global Reset to defaults on {section:?}"
             );
+            if section == SettingsSection::Rulebook {
+                assert!(
+                    texts.iter().any(|t| t == "Reset rulebook"),
+                    "expected Rulebook section reset button to read 'Reset rulebook': {texts:?}"
+                );
+                assert!(
+                    !texts.iter().any(|t| t == "Reset defaults"),
+                    "old ambiguous 'Reset defaults' label must not appear: {texts:?}"
+                );
+            }
         }
+        assert_eq!(PendingConfirmation::ResetRulebookDefaults.title(), "Reset rulebook?");
+        assert_eq!(
+            PendingConfirmation::ResetRulebookDefaults.confirm_label(),
+            "Reset rulebook"
+        );
+        assert!(PendingConfirmation::ResetRulebookDefaults.body().contains("Attribution Zone Rulebook"));
+        assert_eq!(PendingConfirmation::ResetAllSettings.title(), "Reset all settings?");
+        assert_eq!(PendingConfirmation::ResetAllSettings.confirm_label(), "Reset all");
 
         // Modal names the removed item, has Cancel + Confirm, and has NO "don't ask again"
         st.pending_confirmation = Some(PendingConfirmation::RemoveExplicitZone {

@@ -209,6 +209,23 @@ fn find_lightness_for_min_contrast_down(
     hsl_to_rgb(h, s, lo)
 }
 
+fn lighter_within_contrast(
+    base: Color32,
+    toward: Color32,
+    on_ink: Color32,
+    max_t: f32,
+    min_ratio: f32,
+) -> Color32 {
+    for step in (1..=12).rev() {
+        let t = max_t * (step as f32 / 12.0);
+        let cand = lerp_color(base, toward, t);
+        if cand != base && contrast_ratio(cand, on_ink) >= min_ratio {
+            return cand;
+        }
+    }
+    base
+}
+
 #[derive(Debug, Clone)]
 pub struct ThemeLadder {
     pub deep: Color32,
@@ -341,7 +358,7 @@ impl ThemeLadder {
             0.42,
             LIGHT_PANEL,
             Color32::from_rgb(248, 248, 248),
-            4.8,
+            5.3,
         );
 
         let accent_dark = find_lightness_for_min_contrast_up(
@@ -407,6 +424,10 @@ pub struct ThemePalette {
     pub accent_border: Color32,
     pub accent_soft_fill: Color32,
     pub accent_pill_text: Color32,
+    pub accent_fill: Color32,
+    pub accent_fill_hover: Color32,
+    pub accent_fill_active: Color32,
+    pub on_accent: Color32,
     #[allow(dead_code)]
     pub accent_deep: Color32,
     #[allow(dead_code)]
@@ -476,6 +497,16 @@ impl ThemePalette {
                 accent_border: ladder.accent_dark,
                 accent_soft_fill: ladder.soft_fill_dark,
                 accent_pill_text: ladder.pill_text_dark,
+                accent_fill: ladder.deep,
+                accent_fill_hover: lighter_within_contrast(
+                    ladder.deep,
+                    ladder.accent_dark,
+                    LIGHT_PANEL,
+                    0.16,
+                    4.55,
+                ),
+                accent_fill_active: lerp_color(ladder.deep, DARK_BG, 0.20),
+                on_accent: LIGHT_PANEL,
                 accent_deep: ladder.deep,
                 accent_source: ladder.source,
                 accent_sweep: ladder.sweep_dark,
@@ -510,6 +541,10 @@ impl ThemePalette {
                 accent_border: ladder.accent_light,
                 accent_soft_fill: ladder.soft_fill_light,
                 accent_pill_text: ladder.ink_light,
+                accent_fill: ladder.deep,
+                accent_fill_hover: lerp_color(ladder.deep, DARK_BG, 0.14),
+                accent_fill_active: lerp_color(ladder.deep, DARK_BG, 0.26),
+                on_accent: LIGHT_PANEL,
                 accent_deep: ladder.deep,
                 accent_source: ladder.source,
                 accent_sweep: ladder.sweep_light,
@@ -616,6 +651,40 @@ mod tests {
                 contrast_ratio(light.accent_line, light.accent_soft_fill) >= 4.5,
                 "light soft-fill contrast failed for {rgb:?}"
             );
+            for (mode_name, pal) in [("dark", &dark), ("light", &light)] {
+                assert!(
+                    contrast_ratio(pal.accent_fill, pal.on_accent) >= 4.5,
+                    "{mode_name} PrimaryFilled rest contrast failed for {rgb:?}"
+                );
+                assert!(
+                    contrast_ratio(pal.accent_fill_hover, pal.on_accent) >= 4.5,
+                    "{mode_name} PrimaryFilled hover contrast failed for {rgb:?}"
+                );
+                assert!(
+                    contrast_ratio(pal.accent_fill_active, pal.on_accent) >= 4.5,
+                    "{mode_name} PrimaryFilled active contrast failed for {rgb:?}"
+                );
+                assert_ne!(pal.accent_fill_hover, pal.accent_fill);
+                assert_ne!(pal.accent_fill_active, pal.accent_fill);
+            }
+        }
+        for preset in [
+            ThemePresetChoice::Blue,
+            ThemePresetChoice::Pink,
+            ThemePresetChoice::Purple,
+            ThemePresetChoice::Green,
+            ThemePresetChoice::Orange,
+            ThemePresetChoice::Yellow,
+            ThemePresetChoice::Red,
+        ] {
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                let pal = ThemePalette::from_config(mode, preset, [0, 0, 0]);
+                assert!(contrast_ratio(pal.accent_fill, pal.on_accent) >= 4.5);
+                assert!(contrast_ratio(pal.accent_fill_hover, pal.on_accent) >= 4.5);
+                assert!(contrast_ratio(pal.accent_fill_active, pal.on_accent) >= 4.5);
+                assert_ne!(pal.accent_fill_hover, pal.accent_fill);
+                assert_ne!(pal.accent_fill_active, pal.accent_fill);
+            }
         }
         assert!(is_hue_near_status([62, 207, 110]));
         assert!(is_hue_near_status([250, 204, 21]));
