@@ -15,7 +15,7 @@ use y_core::model::{
 fn embedded_catalog_parses_validates_and_has_no_internal_conflicts() {
     let cat = CacheZoneCatalog::parse_and_validate(EMBEDDED_CACHE_ZONES)
         .expect("embedded cache_zones.toml must parse and validate");
-    assert!(cat.entries.len() >= 30);
+    assert_eq!(cat.entries.len(), 147);
 
     // Every seeded pattern must classify itself cleanly with zero equal-specificity conflicts.
     for entry in &cat.entries {
@@ -770,4 +770,55 @@ fn cleanup_log_round_trip_preserves_skipped_paths_and_handles_legacy_json() {
     assert!(!serialized_legacy.contains("skipped_paths"));
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn hand_authored_ai_and_unreal_patterns_classify_yellow() {
+    let cat = CacheZoneCatalog::parse_and_validate(EMBEDDED_CACHE_ZONES)
+        .expect("embedded cache_zones.toml must parse and validate");
+    assert_eq!(cat.entries.len(), 147);
+
+    for (path, expected_substr) in [
+        (r"C:\Users\X\.cache\huggingface", "Hugging Face cache"),
+        (
+            r"D:\ML\Cache\.cache\huggingface\hub\models--org--repo",
+            "Hugging Face cache",
+        ),
+        (r"C:\Users\X\.ollama\models", "Ollama downloaded models"),
+        (
+            r"E:\LLM\.ollama\models\blobs",
+            "Ollama downloaded models",
+        ),
+        (
+            r"C:\Users\X\AppData\Local\UnrealEngine\Common\DerivedDataCache",
+            "Unreal Engine derived data cache",
+        ),
+    ] {
+        let mut conflicts = Vec::new();
+        let res = cat
+            .classify_path_with_conflicts(path, &mut conflicts)
+            .unwrap_or_else(|| panic!("expected '{path}' to classify YELLOW"));
+        assert!(
+            conflicts.is_empty(),
+            "unexpected conflict for '{path}': {conflicts:?}"
+        );
+        assert_eq!(res.0, CacheZoneClass::Yellow, "expected Yellow for '{path}'");
+        assert!(
+            res.1.contains(expected_substr),
+            "unexpected reason for '{path}': {}",
+            res.1
+        );
+    }
+
+    for non_match in [
+        r"C:\Users\X\.ollama\config",
+        r"C:\Users\X\.cache\huggingface-backup",
+        r"C:\Users\X\AppData\Local\UnrealEngine\Common\Saved",
+    ] {
+        assert_eq!(
+            cat.classify_path(non_match),
+            None,
+            "unexpected classification for '{non_match}'"
+        );
+    }
 }

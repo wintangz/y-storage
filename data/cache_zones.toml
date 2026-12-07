@@ -206,3 +206,677 @@ reason = "Epic Games installer Temp folder: leftover patch and installer staging
 pattern = 'steamapps\temp'
 class = "green"
 reason = "Steam download staging Temp folder: leftover temporary files from completed game downloads; freed space stays freed."
+
+# ==============================================================================
+# Vetted Winapp2/BleachBit cleaner catalog merge (2026-12-07)
+# ==============================================================================
+
+[[entries]]
+pattern = 'google\chrome\user data\default\cache'
+class = "yellow"
+reason = "Chrome's HTTP web cache. Refills as you browse; deleting only costs re-downloads on revisit."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\chrome\user data\default\code cache'
+class = "yellow"
+reason = "Chrome JavaScript bytecode cache. Recompiled on revisit; pure rebuild cost, no lasting gain."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\chrome\user data\default\gpucache'
+class = "yellow"
+reason = "Chrome GPU shader cache. Rebuilt by the renderer on next launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\chrome\user data\default\media cache'
+class = "yellow"
+reason = "Chrome cached media files. Refills with ordinary browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\chrome\user data\default\dawnwebgpucache'
+class = "yellow"
+reason = "Chrome WebGPU (Dawn) shader cache. Recompiled by WebGPU apps on next run."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\chrome\user data\grshadercache'
+class = "yellow"
+reason = "Chrome Ganesh/GrShader GPU cache at profile-root level. Rebuilt on launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\edge\user data\default\cache'
+class = "yellow"
+reason = "Edge HTTP web cache. Same Chromium behaviour as Chrome's cache: refills with browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\edge\user data\default\media cache'
+class = "yellow"
+reason = "Edge cached media files. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'mozilla\firefox\profiles\cache2'
+class = "yellow"
+reason = "Firefox HTTP cache (cache2 format). Refills as you browse."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'mozilla\firefox\profiles\startupcache'
+class = "yellow"
+reason = "Firefox startup bytecode cache. Rebuilt at next launch, slowing one startup."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'mozilla\firefox\profiles\thumbnails'
+class = "green"
+reason = "Firefox new-tab page thumbnails. Only regenerated for pages you actually revisit; stale ones never come back."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'bravesoftware\brave-browser\user data\default\cache'
+class = "yellow"
+reason = "Brave HTTP web cache. Chromium cache; refills with browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'bravesoftware\brave-browser\user data\default\gpucache'
+class = "yellow"
+reason = "Brave GPU shader cache. Rebuilt on launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'vivaldi\user data\cache'
+class = "yellow"
+reason = "Vivaldi web cache. Chromium cache; refills with browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'opera software\opera gx\cache'
+class = "yellow"
+reason = "Opera GX web cache (Roaming profile). Refills with browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'chromium\user data\default\cache'
+class = "yellow"
+reason = "Chromium (upstream builds) web cache. Refills with browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'thunderbird\profiles\cache2'
+class = "yellow"
+reason = "Thunderbird mail/news HTTP cache. Refills as mail and feeds are fetched."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'librewolf\profiles\cache2'
+class = "yellow"
+reason = "LibreWolf HTTP cache. Firefox-engine cache; refills with browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'waterfox\profiles\cache2'
+class = "yellow"
+reason = "Waterfox HTTP cache. Firefox-engine cache; refills with browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'steam\steamapps\shadercache'
+class = "yellow"
+reason = "Steam's per-game shader pre-cache (frequently several GB across a library). Games re-download/rebuild it on next launch, with first-run shader compiles."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'steam\depotcache'
+class = "yellow"
+reason = "Steam depot manifests. Re-downloaded from Steam servers when needed."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'steam\appcache\httpcache'
+class = "yellow"
+reason = "Steam client app/icon HTTP cache. Refills as you browse the store/library."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'steam\htmlcache'
+class = "yellow"
+reason = "Steam CEF (embedded browser) cache in LocalAppData. Refills with store/community browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'steam\logs'
+class = "green"
+reason = "Steam client log files. Pure logs; old ones never return."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'steam\dumps'
+class = "green"
+reason = "Steam crash dumps. Diagnostic leftovers from past crashes."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'steam\steamapps\workshop\temp'
+class = "green"
+reason = "Steam Workshop download staging temp. Staging for completed downloads; leftovers stay freed."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'epicgameslauncher\saved\webcache'
+class = "yellow"
+reason = "Epic Games Launcher web (store) cache. Refills as you browse the store."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'epicgameslauncher\saved\logs'
+class = "green"
+reason = "Epic Games Launcher logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'epicgames\eosoverlay\browsercache'
+class = "yellow"
+reason = "Epic Online Services overlay browser cache. Refills with overlay use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'battle.net\cache'
+class = "yellow"
+reason = "Battle.net client cache. Refills as the client is used."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'battle.net\logs'
+class = "green"
+reason = "Battle.net client logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'electronic arts\ea desktop\cache'
+class = "yellow"
+reason = "EA app (EA Desktop) cache. Refills with client use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'gog.com\galaxy\webcache\common\cache'
+class = "yellow"
+reason = "GOG Galaxy web cache. Refills with store/library browsing."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'gog.com\galaxy\crashdumps'
+class = "green"
+reason = "GOG Galaxy crash dumps in ProgramData. Diagnostic leftovers."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'riot games\riot client\logs'
+class = "green"
+reason = "Riot Client logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'roblox\logs'
+class = "green"
+reason = "Roblox client logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = '.minecraft\logs'
+class = "green"
+reason = "Minecraft (Java) game logs. Pure logs; only the newest session matters."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'curseforge\minecraft\install\logs'
+class = "green"
+reason = "CurseForge-managed Minecraft instance logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'packages\microsoft.minecraftuwp_8wekyb3d8bbwe\localcache'
+class = "yellow"
+reason = "Minecraft Bedrock (Store) local cache. Rebuilt/refilled by the game; does not hold world saves (world saves live elsewhere)."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'twitch\electron\cache'
+class = "yellow"
+reason = "Twitch desktop app (Electron) cache. Refills with app use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'battlefield v\shaders'
+class = "yellow"
+reason = "Battlefield V per-game shader cache. Recompiled on next launch with stutter."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\teams\cache'
+class = "yellow"
+reason = "New Teams (EBWebView-based) cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft teams\logs'
+class = "green"
+reason = "Classic Teams log files (Roaming\\Microsoft Teams). Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\teams\tmp'
+class = "green"
+reason = "Teams temp working files. Temp leftovers; stay freed."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'packages\microsoftteams_8wekyb3d8bbwe\localcache'
+class = "yellow"
+reason = "New Teams Store-app local cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'slack\cache'
+class = "yellow"
+reason = "Slack HTTP/media cache. Re-downloads channel media as you browse."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'slack\code cache'
+class = "yellow"
+reason = "Slack JS bytecode cache. Recompiled on next launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'slack\logs'
+class = "green"
+reason = "Slack log files. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'zoom\logs'
+class = "green"
+reason = "Zoom log files. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'zoom\data\webviewcache'
+class = "yellow"
+reason = "Zoom embedded webview cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'telegram desktop\tdata\dumps'
+class = "green"
+reason = "Telegram Desktop crash dumps. Diagnostic leftovers."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'signal\cache'
+class = "yellow"
+reason = "Signal Desktop cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'signal\logs'
+class = "green"
+reason = "Signal Desktop logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'signal\temp'
+class = "green"
+reason = "Signal Desktop temp files. Temp leftovers."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'whatsapp\cache'
+class = "yellow"
+reason = "WhatsApp Desktop cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'webex\wbxcache'
+class = "yellow"
+reason = "Cisco Webex cache. Refills with meetings/use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'plex media server\cache\phototranscoder'
+class = "yellow"
+reason = "Plex Media Server transcoded artwork/posters (often GBs on large libraries). Regenerated on demand when artwork is next requested."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'plex media server\logs'
+class = "green"
+reason = "Plex Media Server logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'deezer\cache'
+class = "yellow"
+reason = "Deezer desktop streaming cache. Refills with listening."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'amazon music\data\app cache'
+class = "yellow"
+reason = "Amazon Music app/streaming cache. Refills with listening."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'jellyfin media player\cache'
+class = "yellow"
+reason = "Jellyfin Media Player cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'jellyfinmediaplayer\logs'
+class = "green"
+reason = "Jellyfin Media Player logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\media player\transcoded files cache'
+class = "yellow"
+reason = "Windows Media Player transcoded-files cache. Files are re-transcoded when next synced/played."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'obs-studio\logs'
+class = "green"
+reason = "OBS Studio logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'slobs-client\cache'
+class = "yellow"
+reason = "Streamlabs Desktop (Electron) cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'apple software update\distcache'
+class = "yellow"
+reason = "Apple Software Update downloaded-package cache. Deleted packages are simply re-downloaded at the next update check — a re-download cost, not data loss."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'code\cache'
+class = "yellow"
+reason = "VS Code HTTP cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'code\code cache'
+class = "yellow"
+reason = "VS Code JS bytecode cache. Recompiled on next launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'code\gpucache'
+class = "yellow"
+reason = "VS Code GPU shader cache. Rebuilt on launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'code\logs'
+class = "green"
+reason = "VS Code logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'code\cacheddata'
+class = "yellow"
+reason = "VS Code CachedData (V8 compiled-code cache). Recompiled at startup; one slower start, then refilled."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'antigravity\cache'
+class = "yellow"
+reason = "Google Antigravity editor cache (VS Code fork). Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'antigravity\code cache'
+class = "yellow"
+reason = "Antigravity JS bytecode cache. Recompiled on next launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'antigravity\gpucache'
+class = "yellow"
+reason = "Antigravity GPU shader cache. Rebuilt on launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'antigravity\logs'
+class = "green"
+reason = "Antigravity logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'cursor\cache'
+class = "yellow"
+reason = "Cursor editor cache (VS Code fork). Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = '.gradle\caches'
+class = "yellow"
+reason = "Gradle dependency and build caches (often many GB). Dependencies re-download and transforms rebuild on the next build."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = '.android\cache'
+class = "yellow"
+reason = "Android SDK cache. Re-fetched by SDK tooling."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = '.android\build-cache'
+class = "yellow"
+reason = "Android build cache. Rebuilt by the next build."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\androidstudio\caches'
+class = "yellow"
+reason = "Android Studio caches and indexes. Rebuilt with a costly re-index of projects."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\visualstudio\componentmodelcache'
+class = "yellow"
+reason = "Visual Studio MEF component cache. Rebuilt at next VS start (the standard fix for a corrupt VS cache)."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'docker desktop\cache'
+class = "yellow"
+reason = "Docker Desktop UI (Electron) cache. Refills with use; holds no images/containers (those are in the VHDX, untouched)."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'docker desktop\gpucache'
+class = "yellow"
+reason = "Docker Desktop GPU shader cache. Rebuilt on launch."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'claude-cli-nodejs\cache'
+class = "yellow"
+reason = "Claude Code CLI cache (LocalAppData). Refills with CLI use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'nvidia corporation\nv_cache'
+class = "yellow"
+reason = "NVIDIA's newer unified per-app shader cache (the location current drivers use alongside/over DXCache; often the largest single cache on a gaming PC). Shaders recompile on next game launch, with stutter, and regrow."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'nvidia\computecache'
+class = "yellow"
+reason = "NVIDIA CUDA compute cache (Roaming). Kernels recompile on next CUDA workload."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'nvidia corporation\nvidia app\cefcache'
+class = "yellow"
+reason = "NVIDIA App embedded-browser cache. Refills with app use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'nvidia corporation\nvidia overlay\cefcache'
+class = "yellow"
+reason = "NVIDIA Overlay (ShadowPlay UI) browser cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'amd\radeonsoftware\cache'
+class = "yellow"
+reason = "AMD Radeon Software UI cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'amd\cache'
+class = "yellow"
+reason = "AMD general cache folder in LocalAppData. Refills with driver/app use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'nvidia-broadcast\cache'
+class = "yellow"
+reason = "NVIDIA Broadcast cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\windows\wer\reportarchive'
+class = "green"
+reason = "Windows Error Reporting archived reports (ProgramData). Sent/unsent crash reports; deleting loses nothing the user needs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\windows\wer\temp'
+class = "green"
+reason = "WER temp working files (ProgramData). Temp leftovers."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'microsoft\windows\caches'
+class = "yellow"
+reason = "Per-user Windows shell caches folder (ESE cache databases). Rebuilt by Explorer/Search in the background."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'packages\microsoft.windows.search_cw5n1h2txyewy\localcache'
+class = "yellow"
+reason = "Windows Search app local cache (distinct from the main index, already catalogued). Refills with search use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'packages\microsoft.gaming\localcache'
+class = "yellow"
+reason = "Xbox Gaming Services local cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'packages\microsoft.xbox\localcache'
+class = "yellow"
+reason = "Xbox app local cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'claude\logs'
+class = "green"
+reason = "Claude desktop app logs (Store app local cache). Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'programdata\claude\logs'
+class = "green"
+reason = "Claude machine-wide logs in ProgramData. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'dropbox\.dropbox.cache'
+class = "green"
+reason = "Dropbox folder's hidden cache of recently-deleted file blocks. Dropbox auto-purges it on a rolling basis and documents manual clearing as safe; it only regrows when files are deleted."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'dropbox\cache'
+class = "yellow"
+reason = "Dropbox client cache (Roaming). Refills with client use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\drivefs\cef_cache'
+class = "yellow"
+reason = "Google Drive for Desktop embedded-browser cache. Refills with use."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'google\drivefs\logs'
+class = "green"
+reason = "DriveFS logs. Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'onedrive\cache'
+class = "yellow"
+reason = "OneDrive client cache. Refills with sync activity; synced files themselves live elsewhere."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'whatsapp\packages\squirreltemp'
+class = "green"
+reason = "WhatsApp's Squirrel updater temp (same family as the catalog's SquirrelTemp entry, nested under the app folder). Update staging leftovers; stay freed."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'adobe\common\cache'
+class = "yellow"
+reason = "Adobe shared Common cache (media-cache family used by Premiere/After Effects/Media Encoder). Regenerated as media is re-conformed; can be large on editing machines."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'adobe\cameraraw\cache'
+class = "yellow"
+reason = "Adobe Camera Raw cache. Previews/adjustment caches regenerate on demand; can reach GBs for photographers."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+[[entries]]
+pattern = 'apple computer\logs'
+class = "green"
+reason = "Apple/iTunes logs (Roaming). Pure logs."
+note = "Mined from Winapp2/BleachBit public cleaner datasets; vetted merge 2026-12-07"
+
+# ==============================================================================
+# Hand-authored AI / Unreal cache zones (2026-12-07)
+# ==============================================================================
+
+[[entries]]
+pattern = '.cache\huggingface'
+class = "yellow"
+reason = "Hugging Face cache: downloaded models and datasets. Deleting means re-downloading them (can be tens of GB)."
+note = "Hand-authored 2026-12-07"
+
+[[entries]]
+pattern = '.ollama\models'
+class = "yellow"
+reason = "Ollama downloaded models. Deleting removes the local models until they are pulled again."
+note = "Hand-authored 2026-12-07"
+
+[[entries]]
+pattern = 'unrealengine\common\deriveddatacache'
+class = "yellow"
+reason = "Unreal Engine derived data cache. Rebuilt by the engine on next use with a slow first load; regrows with project work."
+note = "Hand-authored 2026-12-07"

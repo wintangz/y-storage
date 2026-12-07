@@ -334,16 +334,6 @@ fn apply_batch_clean_to_controller(
     outcome.entries
 }
 
-/// Runs confirmed cleanup on the production code path (clean -> re-measure -> merge -> persist log).
-pub fn execute_confirmed_clean_batch(
-    controller: &mut AppController,
-    items: &[CleanupConfirmItem],
-) -> Vec<CleanupLogEntry> {
-    let report_snap = controller.report.clone();
-    let batch_outcome = run_clean_batch_io(report_snap.as_deref(), items);
-    apply_batch_clean_to_controller(controller, batch_outcome)
-}
-
 fn trigger_background_clean(
     controller: Arc<Mutex<AppController>>,
     items: Vec<CleanupConfirmItem>,
