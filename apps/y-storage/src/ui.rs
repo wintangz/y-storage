@@ -7,7 +7,9 @@ use egui::{
     Align, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Key, Layout, Margin,
     Order, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextStyle, UiBuilder, Vec2,
 };
-use y_core::cache_zones::{CleanupRow, aggregate_cleanup};
+use y_core::cache_zones::{
+    CleanupLogEntry, CleanupOutcome, CleanupRow, aggregate_cleanup,
+};
 use y_core::config::{
     AppConfig, AppFilterChip, AppSortMode, DepStateFilter, FacetFilters, FootprintZoneFilter,
     GrowthFacetFilter, NO_PUBLISHER_FACET_KEY, PinKind, SizeBandFilter, SortDirection, ThemeMode,
@@ -16,8 +18,8 @@ use y_core::config::{
 };
 use y_core::discovery::{normalize_app_token, normalize_path_key, path_drive_letter};
 use y_core::model::{
-    AttributionBasis, DependencyConfidence, DependencyKind, GrowthDelta, LocationQualifier,
-    NO_KNOWN_DEPENDENCIES_LABEL, ReverseDependencyEntry, ScanReport, ZoneKind,
+    AttributionBasis, CacheZoneClass, DependencyConfidence, DependencyKind, GrowthDelta,
+    LocationQualifier, NO_KNOWN_DEPENDENCIES_LABEL, ReverseDependencyEntry, ScanReport, ZoneKind,
 };
 use y_core::zones::{BUILTIN_WINDOWS_DEFAULT_LOCATIONS, BuiltinWindowsDefaultLocation};
 use y_platform_windows::scanner::ScanProgressSnapshot;
@@ -110,6 +112,30 @@ pub enum RulebookBrowseTarget {
     ManualPin,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupConfirmItem {
+    pub owner: String,
+    pub app_id: Option<String>,
+    pub path: String,
+    pub bytes: u64,
+    pub class: CacheZoneClass,
+    pub reason: String,
+}
+
+impl CleanupConfirmItem {
+    #[must_use]
+    pub fn from_row(row: &CleanupRow) -> Self {
+        Self {
+            owner: row.owner.clone(),
+            app_id: row.app_id.clone(),
+            path: row.path.clone(),
+            bytes: row.bytes,
+            class: row.class,
+            reason: row.reason.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum UiAction {
     StartRescan,
@@ -136,6 +162,8 @@ pub enum UiAction {
     },
     LocateInExplorer(String),
     OpenWebSearch(String),
+    CleanLocations(Vec<CleanupConfirmItem>),
+    RefreshRunningProcesses,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -251,6 +279,7 @@ pub struct StorageUiState {
     pub settings_section: SettingsSection,
     pub settings_focus_containers: bool,
     pub pending_confirmation: Option<PendingConfirmation>,
+    pub cleanup_selected_paths: BTreeSet<String>,
     pub dep_search_query: String,
     pub expanded_apps: HashSet<String>,
     pub expanded_families: HashSet<String>,
@@ -314,6 +343,7 @@ impl Default for StorageUiState {
             settings_section: SettingsSection::Appearance,
             settings_focus_containers: false,
             pending_confirmation: None,
+            cleanup_selected_paths: BTreeSet::new(),
             dep_search_query: String::new(),
             expanded_apps: HashSet::new(),
             expanded_families: HashSet::new(),
@@ -1529,6 +1559,7 @@ pub enum PendingConfirmation {
     ResetAllSettings,
     RescanAll,
     RescanDrive(char),
+    CleanLocations(Vec<CleanupConfirmItem>),
 }
 
 impl PendingConfirmation {
@@ -1548,6 +1579,13 @@ impl PendingConfirmation {
             Self::ResetAllSettings => "Reset all settings?".to_owned(),
             Self::RescanAll => "Rescan enabled drives?".to_owned(),
             Self::RescanDrive(dl) => format!("Rescan Drive {}:\\?", dl.to_ascii_uppercase()),
+            Self::CleanLocations(items) => {
+                if items.len() == 1 {
+                    "Permanently delete folder contents?".to_owned()
+                } else {
+                    format!("Permanently delete contents of {} folders?", items.len())
+                }
+            }
         }
     }
 
@@ -1586,6 +1624,10 @@ impl PendingConfirmation {
                 "Rescan Drive {}:\\ and merge updated usage into the current report?",
                 dl.to_ascii_uppercase()
             ),
+            Self::CleanLocations(_) => {
+                "Permanently deletes files inside the listed folders (bypasses Recycle Bin). Each folder itself stays intact. Locked or in-use files are skipped and logged."
+                    .to_owned()
+            }
         }
     }
 
@@ -1599,6 +1641,7 @@ impl PendingConfirmation {
             Self::ResetRulebookDefaults => "Reset rulebook",
             Self::ResetAllSettings => "Reset all",
             Self::RescanAll | Self::RescanDrive(_) => "Rescan",
+            Self::CleanLocations(_) => "Delete contents",
         }
     }
 }
@@ -4521,6 +4564,23 @@ fn draw_unattributed_facet_popup_overlay(
     }
 }
 
+pub struct CleanupUiContext<'a> {
+    pub cleanup_log: &'a [CleanupLogEntry],
+    pub blocked_owners: &'a HashMap<String, String>,
+    pub cleaning: bool,
+}
+
+impl Default for CleanupUiContext<'static> {
+    fn default() -> Self {
+        static EMPTY_MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+        Self {
+            cleanup_log: &[],
+            blocked_owners: EMPTY_MAP.get_or_init(HashMap::new),
+            cleaning: false,
+        }
+    }
+}
+
 pub fn draw_app_ui(
     ctx: &egui::Context,
     ui_state: &mut StorageUiState,
@@ -4532,7 +4592,7 @@ pub fn draw_app_ui(
     emit: &mut dyn FnMut(UiAction),
 ) {
     let empty_busy = BTreeSet::new();
-    draw_app_ui_with_drive_busy(
+    draw_app_ui_with_cleanup_context(
         ctx,
         ui_state,
         config,
@@ -4541,12 +4601,13 @@ pub fn draw_app_ui(
         &empty_busy,
         progress,
         system_windows_dir,
+        &CleanupUiContext::default(),
         emit,
     );
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn draw_app_ui_with_drive_busy(
+pub fn draw_app_ui_with_cleanup_context(
     ctx: &egui::Context,
     ui_state: &mut StorageUiState,
     config: &AppConfig,
@@ -4555,6 +4616,7 @@ pub fn draw_app_ui_with_drive_busy(
     rescanning_drives: &BTreeSet<char>,
     progress: Option<&ScanProgressSnapshot>,
     system_windows_dir: &str,
+    cleanup_ctx: &CleanupUiContext<'_>,
     emit: &mut dyn FnMut(UiAction),
 ) {
     let mode = config.theme_mode;
@@ -4736,6 +4798,9 @@ pub fn draw_app_ui_with_drive_busy(
                         ui_state.open_facet_popup = None;
                         ui_state.open_unattrib_facet_popup = None;
                         ui_state.active_view = cleanup_target;
+                        if cleanup_target == ActiveView::Cleanup {
+                            emit(UiAction::RefreshRunningProcesses);
+                        }
                     }
 
                     let rescan_lbl = if scanning {
@@ -5387,7 +5452,15 @@ pub fn draw_app_ui_with_drive_busy(
                         .inner_margin(Margin::symmetric(SPACE_16, SPACE_8)),
                 )
                 .show(ctx, |ui| {
-                    draw_cleanup_view(ui, ui_state, report, &pal);
+                    draw_cleanup_view(
+                        ui,
+                        ui_state,
+                        report,
+                        cleanup_ctx,
+                        any_scan_active,
+                        &pal,
+                        emit,
+                    );
                 });
         }
         ActiveView::Settings => {
@@ -8808,21 +8881,136 @@ fn draw_dependencies_view(
         });
 }
 
+fn draw_cleanup_row_checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    enabled: bool,
+    pal: &ThemePalette,
+) -> bool {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (hit_rect, resp) = ui.allocate_exact_size(Vec2::new(18.0, 20.0), sense);
+    let ppp = ui.ctx().pixels_per_point();
+    let (fill, border_col, check_col) = if enabled {
+        resolve_checkbox_colors(*checked, resp.hovered(), pal)
+    } else {
+        (pal.panel, pal.border, pal.muted)
+    };
+    let box_rect = Rect::from_center_size(hit_rect.center(), Vec2::splat(16.0));
+    let snapped =
+        paint_crisp_bordered_box(ui.painter(), box_rect, RADIUS_PILL, fill, border_col, 1.0, ppp);
+    if *checked && enabled {
+        let c = snapped.center();
+        let st = Stroke::new(1.75_f32, check_col);
+        ui.painter().add(egui::Shape::line(
+            vec![
+                Pos2::new(c.x - 4.0, c.y + 0.5),
+                Pos2::new(c.x - 1.0, c.y + 3.5),
+                Pos2::new(c.x + 4.5, c.y - 3.0),
+            ],
+            st,
+        ));
+    }
+    if enabled && resp.clicked() {
+        *checked = !*checked;
+        true
+    } else {
+        false
+    }
+}
+
 fn draw_cleanup_view(
     ui: &mut egui::Ui,
     ui_state: &mut StorageUiState,
     report: Option<&ScanReport>,
+    cleanup_ctx: &CleanupUiContext<'_>,
+    any_scan_active: bool,
     pal: &ThemePalette,
+    emit: &mut dyn FnMut(UiAction),
 ) {
     let summary = report.map(aggregate_cleanup);
+    let mut eligible_keys = HashSet::new();
+    let mut selected_items: Vec<CleanupConfirmItem> = Vec::new();
+    if let Some(ref sum) = summary {
+        for row in sum.green_rows.iter().chain(sum.yellow_rows.iter()) {
+            let key = normalize_path_key(&row.path);
+            let is_blocked = cleanup_ctx.blocked_owners.contains_key(&key);
+            if !is_blocked && row.bytes > 0 {
+                eligible_keys.insert(key.clone());
+                if ui_state.cleanup_selected_paths.contains(&key) {
+                    selected_items.push(CleanupConfirmItem::from_row(row));
+                }
+            }
+        }
+    }
+    ui_state
+        .cleanup_selected_paths
+        .retain(|k| eligible_keys.contains(k));
+
     let (title_font, _) = prop_strong_font(ui_state.has_prop_strong, 16.0);
+    let busy = cleanup_ctx.cleaning || any_scan_active;
     draw_split_row(
         ui,
         HEADER_CONTROL_H,
-        420.0,
+        244.0,
         Sense::hover(),
         |ui| {
             ui.label(RichText::new("Cleanup").font(title_font).color(pal.text));
+        },
+        |ui| {
+            ui.spacing_mut().item_spacing.x = SPACE_8;
+            let clean_sel_lbl = if cleanup_ctx.cleaning {
+                "Cleaning...".to_string()
+            } else if selected_items.is_empty() {
+                "Clean selected".to_string()
+            } else {
+                format!("Clean selected ({})", selected_items.len())
+            };
+            let sel_resp = draw_z_button(
+                ui,
+                &clean_sel_lbl,
+                Vec2::new(142.0, HEADER_CONTROL_H),
+                12.0,
+                RADIUS_CONTROL,
+                !selected_items.is_empty() && !busy,
+                false,
+                ButtonVariant::DangerOutline,
+                pal,
+            );
+            if sel_resp.clicked() && !selected_items.is_empty() {
+                ui_state.pending_confirmation =
+                    Some(PendingConfirmation::CleanLocations(selected_items.clone()));
+            }
+            if draw_z_button(
+                ui,
+                "Refresh",
+                Vec2::new(76.0, HEADER_CONTROL_H),
+                12.0,
+                RADIUS_CONTROL,
+                !busy,
+                false,
+                ButtonVariant::SecondaryOutline,
+                pal,
+            )
+            .on_hover_text("Re-check running owner processes")
+            .clicked()
+            {
+                emit(UiAction::RefreshRunningProcesses);
+            }
+        },
+    );
+    draw_split_row(
+        ui,
+        BADGE_PILL_H + 4.0,
+        420.0,
+        Sense::hover(),
+        |ui| {
+            ui.label(
+                RichText::new(
+                    "Contents-only permanent cleanup · classified cache & temp locations only",
+                )
+                .size(11.5)
+                .color(pal.muted),
+            );
         },
         |ui| {
             if let Some(ref sum) = summary {
@@ -8850,69 +9038,74 @@ fn draw_cleanup_view(
             }
         },
     );
-    ui.label(
-        RichText::new("Read-only classification · no files are modified or deleted")
-            .size(11.5)
-            .color(pal.muted),
-    );
     ui.add_space(SPACE_8);
-
-    let Some(summary) = summary else {
-        draw_crisp_frame(
-            ui,
-            pal.panel,
-            pal.border,
-            RADIUS_PANEL,
-            Margin::same(SPACE_16),
-            |ui| {
-                ui.set_width((ui.available_width() - SCROLL_GUTTER_W).max(200.0));
-                ui.label(
-                    RichText::new(
-                        "No cached scan on disk — click Rescan to classify cache and temp locations.",
-                    )
-                    .size(13.0)
-                    .color(pal.muted),
-                );
-            },
-        );
-        return;
-    };
 
     let has_prop_strong = ui_state.has_prop_strong;
     draw_synced_scroll_area(ui, "cleanup_view_scroll", None, [false, false], pal, pal.bg, |ui| {
-        draw_cleanup_group(
-            ui,
-            StatusKind::Success,
-            "GREEN",
-            "Worth deleting · Reclaimable",
-            "Reclaimable",
-            "Safe to delete — junk, temp, and installer leftovers where freed space stays freed.",
-            "No GREEN reclaimable locations found in the current scan.",
-            &summary.green_rows,
-            summary.green_reclaimable_bytes,
-            has_prop_strong,
-            pal,
-        );
+        if let Some(ref sum) = summary {
+            draw_cleanup_group(
+                ui,
+                ui_state,
+                cleanup_ctx,
+                busy,
+                StatusKind::Success,
+                "GREEN",
+                "Worth deleting · Reclaimable",
+                "Reclaimable",
+                "Safe to delete — junk, temp, and installer leftovers where freed space stays freed.",
+                "No GREEN reclaimable locations found in the current scan.",
+                &sum.green_rows,
+                sum.green_reclaimable_bytes,
+                has_prop_strong,
+                pal,
+            );
+            ui.add_space(SPACE_12);
+            draw_cleanup_group(
+                ui,
+                ui_state,
+                cleanup_ctx,
+                busy,
+                StatusKind::Warning,
+                "YELLOW",
+                "Self-rebuilding · Not counted in reclaimable",
+                "Self-rebuilding",
+                "Safe to delete, but rebuilt automatically through ordinary use at comparable size or with shader, index, or download rebuild cost. Never counted in reclaimable.",
+                "No YELLOW self-rebuilding locations found in the current scan.",
+                &sum.yellow_rows,
+                sum.yellow_total_bytes,
+                has_prop_strong,
+                pal,
+            );
+        } else {
+            draw_crisp_frame(
+                ui,
+                pal.panel,
+                pal.border,
+                RADIUS_PANEL,
+                Margin::same(SPACE_16),
+                |ui| {
+                    ui.set_width((ui.available_width() - SCROLL_GUTTER_W).max(200.0));
+                    ui.label(
+                        RichText::new(
+                            "No cached scan on disk — click Rescan to classify cache and temp locations.",
+                        )
+                        .size(13.0)
+                        .color(pal.muted),
+                    );
+                },
+            );
+        }
         ui.add_space(SPACE_12);
-        draw_cleanup_group(
-            ui,
-            StatusKind::Warning,
-            "YELLOW",
-            "Self-rebuilding · Not counted in reclaimable",
-            "Self-rebuilding",
-            "Safe to delete, but rebuilt automatically through ordinary use at comparable size or with shader, index, or download rebuild cost. Never counted in reclaimable.",
-            "No YELLOW self-rebuilding locations found in the current scan.",
-            &summary.yellow_rows,
-            summary.yellow_total_bytes,
-            has_prop_strong,
-            pal,
-        );
+        draw_cleanup_history(ui, cleanup_ctx.cleanup_log, has_prop_strong, pal);
     });
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_cleanup_group(
     ui: &mut egui::Ui,
+    ui_state: &mut StorageUiState,
+    cleanup_ctx: &CleanupUiContext<'_>,
+    busy: bool,
     kind: StatusKind,
     chip_label: &str,
     heading: &str,
@@ -8968,6 +9161,12 @@ fn draw_cleanup_group(
             } else {
                 ui.spacing_mut().item_spacing.y = SPACE_4;
                 for row in rows {
+                    let norm_key = normalize_path_key(&row.path);
+                    let blocked_reason = cleanup_ctx.blocked_owners.get(&norm_key).map(String::as_str);
+                    let can_clean = blocked_reason.is_none() && !busy && row.bytes > 0;
+                    let mut checked =
+                        can_clean && ui_state.cleanup_selected_paths.contains(&norm_key);
+
                     egui::Frame::none()
                         .fill(pal.panel_alt)
                         .rounding(Rounding::same(RADIUS_PILL))
@@ -8977,11 +9176,18 @@ fn draw_cleanup_group(
                             ui.spacing_mut().item_spacing.y = 2.0;
                             draw_split_row(
                                 ui,
-                                SUB_LINE1_H,
-                                SIZE_COL_W,
+                                26.0,
+                                184.0,
                                 Sense::hover(),
                                 |ui| {
                                     ui.spacing_mut().item_spacing.x = SPACE_8;
+                                    if draw_cleanup_row_checkbox(ui, &mut checked, can_clean, pal) {
+                                        if checked {
+                                            ui_state.cleanup_selected_paths.insert(norm_key.clone());
+                                        } else {
+                                            ui_state.cleanup_selected_paths.remove(&norm_key);
+                                        }
+                                    }
                                     paint_status_chip(ui, kind, chip_label, pal);
                                     ui.add(
                                         egui::Label::new(
@@ -8993,6 +9199,31 @@ fn draw_cleanup_group(
                                     );
                                 },
                                 |ui| {
+                                    ui.spacing_mut().item_spacing.x = SPACE_8;
+                                    let clean_resp = draw_z_button(
+                                        ui,
+                                        "Clean",
+                                        Vec2::new(68.0, 24.0),
+                                        11.5,
+                                        RADIUS_CONTROL,
+                                        can_clean,
+                                        false,
+                                        ButtonVariant::DangerOutline,
+                                        pal,
+                                    );
+                                    let clean_resp = if let Some(msg) = blocked_reason {
+                                        clean_resp.on_disabled_hover_text(msg)
+                                    } else if row.bytes == 0 {
+                                        clean_resp.on_disabled_hover_text("Folder is already empty")
+                                    } else {
+                                        clean_resp.on_hover_text("Permanently delete contents of this folder")
+                                    };
+                                    if clean_resp.clicked() && can_clean {
+                                        ui_state.pending_confirmation =
+                                            Some(PendingConfirmation::CleanLocations(vec![
+                                                CleanupConfirmItem::from_row(row),
+                                            ]));
+                                    }
                                     draw_right_aligned_size(ui, row.bytes, 12.5, pal.text, true);
                                 },
                             );
@@ -9012,8 +9243,151 @@ fn draw_cleanup_group(
                                 )
                                 .wrap(),
                             );
+                            if row.class == CacheZoneClass::Yellow {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(
+                                            "! Self-rebuilding — deleted files regrow through ordinary use; excluded from reclaimable total.",
+                                        )
+                                        .size(11.0)
+                                        .color(pal.status_amber),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            if let Some(msg) = blocked_reason {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("! {msg}"))
+                                            .size(11.0)
+                                            .color(pal.status_amber),
+                                    )
+                                    .wrap(),
+                                );
+                            }
                         });
                 }
+            }
+        },
+    );
+}
+
+fn draw_cleanup_history(
+    ui: &mut egui::Ui,
+    entries: &[CleanupLogEntry],
+    has_prop_strong: bool,
+    pal: &ThemePalette,
+) {
+    let (heading_font, _) = prop_strong_font(has_prop_strong, 13.5);
+    let (owner_font, _) = prop_strong_font(has_prop_strong, 12.0);
+    draw_crisp_frame(
+        ui,
+        pal.panel,
+        pal.border,
+        RADIUS_PANEL,
+        Margin::same(SPACE_12),
+        |ui| {
+            ui.set_width((ui.available_width() - SCROLL_GUTTER_W).max(240.0));
+            draw_split_row(
+                ui,
+                22.0,
+                140.0,
+                Sense::hover(),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_8;
+                    ui.label(
+                        RichText::new("Cleanup history")
+                            .font(heading_font)
+                            .color(pal.text),
+                    );
+                    let cnt = if entries.len() == 1 {
+                        "1 entry".to_string()
+                    } else {
+                        format!("{} entries", entries.len())
+                    };
+                    ui.label(RichText::new(cnt).size(11.5).color(pal.muted));
+                },
+                |_| {},
+            );
+            ui.add_space(SPACE_8);
+            if entries.is_empty() {
+                ui.label(
+                    RichText::new("No cleanup operations recorded yet.")
+                        .size(12.0)
+                        .color(pal.muted),
+                );
+                return;
+            }
+            ui.spacing_mut().item_spacing.y = SPACE_4;
+            for entry in entries.iter().rev() {
+                let (cls_kind, cls_lbl) = match entry.class {
+                    CacheZoneClass::Green => (StatusKind::Success, "GREEN"),
+                    CacheZoneClass::Yellow => (StatusKind::Warning, "YELLOW"),
+                };
+                let outcome_kind = match entry.outcome {
+                    CleanupOutcome::Cleaned => StatusKind::Success,
+                    CleanupOutcome::PartiallyCleaned => StatusKind::Warning,
+                    CleanupOutcome::Refused { .. } => StatusKind::Danger,
+                };
+                egui::Frame::none()
+                    .fill(pal.panel_alt)
+                    .rounding(Rounding::same(RADIUS_PILL))
+                    .inner_margin(Margin::same(SPACE_8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        draw_split_row(
+                            ui,
+                            SUB_LINE1_H,
+                            SIZE_COL_W,
+                            Sense::hover(),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = SPACE_8;
+                                paint_status_chip(ui, cls_kind, cls_lbl, pal);
+                                paint_status_chip(ui, outcome_kind, entry.outcome.label(), pal);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&entry.owner)
+                                            .font(owner_font.clone())
+                                            .color(pal.text),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.label(
+                                    RichText::new(&entry.timestamp_display)
+                                        .size(11.0)
+                                        .color(pal.muted),
+                                );
+                            },
+                            |ui| {
+                                draw_right_aligned_size(ui, entry.bytes_freed, 12.0, pal.text, true);
+                            },
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&entry.path)
+                                    .font(FontId::new(11.0, FontFamily::Monospace))
+                                    .color(pal.muted),
+                            )
+                            .wrap(),
+                        );
+                        let detail = match entry.outcome {
+                            CleanupOutcome::Cleaned | CleanupOutcome::PartiallyCleaned => format!(
+                                "Before: {} · Freed: {} · Skipped: {}",
+                                format_size_2dec(entry.bytes_before),
+                                format_size_2dec(entry.bytes_freed),
+                                entry.skipped_files
+                            ),
+                            CleanupOutcome::Refused { ref reason } => format!(
+                                "Before: {} · {reason}",
+                                format_size_2dec(entry.bytes_before)
+                            ),
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(detail).size(11.0).color(pal.muted))
+                                .wrap(),
+                        );
+                    });
             }
         },
     );
@@ -10695,6 +11069,14 @@ fn execute_confirmed_action(
             ui_state.ledger_scroll_to_top = true;
             emit(UiAction::StartDriveRescan(dl));
         }
+        PendingConfirmation::CleanLocations(items) => {
+            for it in &items {
+                ui_state
+                    .cleanup_selected_paths
+                    .remove(&normalize_path_key(&it.path));
+            }
+            emit(UiAction::CleanLocations(items));
+        }
     }
 }
 
@@ -10727,7 +11109,12 @@ fn draw_confirmation_modal(
             }
         });
 
-    let modal_w = (screen.width() - SPACE_16 * 2.0).clamp(280.0, 440.0);
+    let modal_w = match pending {
+        PendingConfirmation::CleanLocations(_) => {
+            (screen.width() - SPACE_16 * 2.0).clamp(320.0, 560.0)
+        }
+        _ => (screen.width() - SPACE_16 * 2.0).clamp(280.0, 440.0),
+    };
     let inner_w = (modal_w - SPACE_16 * 2.0 - 2.0).max(240.0);
     let title_str = pending.title();
     let body_str = pending.body();
@@ -10753,7 +11140,13 @@ fn draw_confirmation_modal(
             .size()
             .y
         });
-    let est_h = SPACE_16 * 2.0 + 2.0 + title_h + SPACE_8 + body_h + SPACE_4 + SPACE_8 * 2.0 + 28.0;
+    let extra_clean_h = match pending {
+        PendingConfirmation::CleanLocations(ref items) => {
+            (items.len().min(3) as f32) * 58.0 + 48.0
+        }
+        _ => 0.0,
+    };
+    let est_h = SPACE_16 * 2.0 + 2.0 + title_h + SPACE_8 + body_h + extra_clean_h + SPACE_4 + SPACE_8 * 2.0 + 28.0;
     let dialog_pos = Pos2::new(
         (screen.center().x - modal_w * 0.5).round(),
         (screen.center().y - est_h * 0.5)
@@ -10769,6 +11162,7 @@ fn draw_confirmation_modal(
     egui::Area::new(egui::Id::new("confirm_modal_dialog"))
         .order(Order::Tooltip)
         .fixed_pos(dialog_pos)
+        .default_width(modal_w)
         .fade_in(false)
         .movable(false)
         .show(ctx, |ui| {
@@ -10788,6 +11182,110 @@ fn draw_confirmation_modal(
                         )
                         .wrap(),
                     );
+                    if let PendingConfirmation::CleanLocations(ref items) = pending {
+                        let green_reclaimable: u64 = items
+                            .iter()
+                            .filter(|i| i.class == CacheZoneClass::Green)
+                            .map(|i| i.bytes)
+                            .sum();
+                        let yellow_total: u64 = items
+                            .iter()
+                            .filter(|i| i.class == CacheZoneClass::Yellow)
+                            .map(|i| i.bytes)
+                            .sum();
+                        let (owner_font, _) = prop_strong_font(ui_state.has_prop_strong, 12.0);
+                        draw_synced_scroll_area(
+                            ui,
+                            "confirm_clean_items_scroll",
+                            Some(240.0),
+                            [false, true],
+                            pal,
+                            pal.panel,
+                            |ui| {
+                                ui.spacing_mut().item_spacing.y = SPACE_4;
+                                for item in items {
+                                    let (kind, lbl) = match item.class {
+                                        CacheZoneClass::Green => (StatusKind::Success, "GREEN"),
+                                        CacheZoneClass::Yellow => (StatusKind::Warning, "YELLOW"),
+                                    };
+                                    egui::Frame::none()
+                                        .fill(pal.panel_alt)
+                                        .rounding(Rounding::same(RADIUS_PILL))
+                                        .inner_margin(Margin::same(SPACE_8))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            draw_split_row(
+                                                ui,
+                                                SUB_LINE1_H,
+                                                SIZE_COL_W,
+                                                Sense::hover(),
+                                                |ui| {
+                                                    ui.spacing_mut().item_spacing.x = SPACE_8;
+                                                    paint_status_chip(ui, kind, lbl, pal);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(&item.owner)
+                                                                .font(owner_font.clone())
+                                                                .color(pal.text),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                                |ui| {
+                                                    draw_right_aligned_size(
+                                                        ui,
+                                                        item.bytes,
+                                                        12.0,
+                                                        pal.text,
+                                                        true,
+                                                    );
+                                                },
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&item.path)
+                                                        .font(FontId::new(11.0, FontFamily::Monospace))
+                                                        .color(pal.muted),
+                                                )
+                                                .wrap(),
+                                            );
+                                            if item.class == CacheZoneClass::Yellow {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(format!(
+                                                            "! Regrow warning: {}",
+                                                            item.reason
+                                                        ))
+                                                        .size(11.0)
+                                                        .color(pal.status_amber),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            }
+                                        });
+                                }
+                            },
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Estimated reclaimable (GREEN only): {}",
+                                format_size_2dec(green_reclaimable)
+                            ))
+                            .size(12.5)
+                            .color(pal.status_green),
+                        );
+                        if yellow_total > 0 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Self-rebuilding (YELLOW, excluded from reclaimable): {}",
+                                    format_size_2dec(yellow_total)
+                                ))
+                                .size(11.5)
+                                .color(pal.status_amber),
+                            );
+                        }
+                    }
                     ui.add_space(SPACE_4);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = SPACE_8;
@@ -14102,22 +14600,61 @@ mod tests {
                 has_solid_fill_at(&cs.shape, cleanup_btn.1.center(), pal.accent_fill)
             }));
 
-            // 2. Cleanup view shows GREEN reclaimable first, YELLOW separate below, no action controls
+            // 2. Cleanup view shows GREEN reclaimable first, YELLOW separate below, Clean buttons,
+            // running-owner block, itemised confirmation modal, and Cleanup History
+            let mut blocked_map = HashMap::new();
+            blocked_map.insert(
+                normalize_path_key(r"C:\Users\Win\AppData\Roaming\discord\Cache"),
+                "Discord is running — close it to clean".to_string(),
+            );
+            let history_entries = vec![
+                CleanupLogEntry {
+                    timestamp_unix: 1_795_800_000,
+                    timestamp_display: "2026-12-07 18:10:00".into(),
+                    owner: "Shared & system caches".into(),
+                    path: r"C:\Users\Win\AppData\Local\SquirrelTemp".into(),
+                    class: CacheZoneClass::Green,
+                    bytes_before: 32_064,
+                    bytes_freed: 32_064,
+                    skipped_files: 0,
+                    outcome: CleanupOutcome::Cleaned,
+                },
+                CleanupLogEntry {
+                    timestamp_unix: 1_795_800_020,
+                    timestamp_display: "2026-12-07 18:10:20".into(),
+                    owner: "Discord".into(),
+                    path: r"C:\Users\Win\AppData\Roaming\discord\Cache".into(),
+                    class: CacheZoneClass::Yellow,
+                    bytes_before: 8 * GIB,
+                    bytes_freed: 0,
+                    skipped_files: 0,
+                    outcome: CleanupOutcome::Refused {
+                        reason: "Discord is running — close it to clean".into(),
+                    },
+                },
+            ];
+            let cleanup_ctx = CleanupUiContext {
+                cleanup_log: &history_entries,
+                blocked_owners: &blocked_map,
+                cleaning: false,
+            };
             st.active_view = ActiveView::Cleanup;
             let out = ctx.run(
                 RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 900.0))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 960.0))),
                     ..Default::default()
                 },
                 |c| {
-                    draw_app_ui(
+                    draw_app_ui_with_cleanup_context(
                         c,
                         &mut st,
                         &cfg,
                         Some(&report),
                         false,
+                        &BTreeSet::new(),
                         None,
                         r"C:\Windows",
+                        &cleanup_ctx,
                         &mut |_| {},
                     );
                 },
@@ -14151,30 +14688,123 @@ mod tests {
 
             let y_green = find_y("Worth deleting · Reclaimable");
             let y_yellow = find_y("Self-rebuilding · Not counted in reclaimable");
+            let y_history = find_y("Cleanup history");
             assert!(y_green < y_yellow, "GREEN group must appear above YELLOW group");
+            assert!(y_yellow < y_history, "Cleanup history must appear below YELLOW group");
 
             // Descending size order inside GREEN group: 2.00 GB Temp before 1.00 GB NVIDIA Downloader
             let y_temp = find_y(r"C:\Users\Win\AppData\Local\Temp");
             let y_nv = find_y(r"C:\ProgramData\NVIDIA Corporation\Downloader");
             assert!(y_temp < y_nv, "expected descending size order in GREEN group");
 
-            // Owner, path, class chip colors, and verbatim catalog reasons rendered
-            assert!(texts.iter().any(|(t, _, _)| t == "Shared & system caches"));
-            assert!(texts.iter().any(|(t, _, _)| t == "NVIDIA Graphics Driver"));
-            assert!(texts.iter().any(|(t, _, _)| t == "Discord"));
-            assert!(texts.iter().any(|(t, _, _)| t.contains(r"C:\Users\Win\AppData\Roaming\discord\Cache")));
-            assert!(texts.iter().any(|(t, _, col)| t == "GREEN" && *col == pal.status_green));
-            assert!(texts.iter().any(|(t, _, col)| t == "YELLOW" && *col == pal.status_amber));
-            assert!(texts.iter().any(|(t, _, _)| t.contains("NVIDIA driver download leftovers")));
-            assert!(texts.iter().any(|(t, _, _)| t.contains("Discord HTTP and media cache")));
+            // Clean buttons, YELLOW regrow warning, running-owner block notice, and history entries
+            let clean_btns: Vec<_> = texts.iter().filter(|(t, _, _)| t == "Clean").collect();
+            assert_eq!(clean_btns.len(), 3, "expected 3 Clean row buttons ({mode:?})");
+            assert!(clean_btns.iter().any(|(_, _, col)| *col == pal.status_red));
+            assert!(clean_btns.iter().any(|(_, _, col)| *col == pal.muted));
+            assert!(texts.iter().any(|(t, _, _)| t == "Clean selected"));
+            assert!(texts.iter().any(|(t, _, _)| t == "Refresh"));
+            assert!(texts.iter().any(|(t, _, col)| {
+                t.contains("Discord is running — close it to clean") && *col == pal.status_amber
+            }));
+            assert!(texts.iter().any(|(t, _, col)| {
+                t.contains("Self-rebuilding — deleted files regrow") && *col == pal.status_amber
+            }));
+            assert!(texts.iter().any(|(t, _, col)| t == "Cleaned" && *col == pal.status_green));
+            assert!(texts.iter().any(|(t, _, col)| t == "Refused" && *col == pal.status_red));
 
-            // No deletion / row action controls anywhere in Cleanup view
-            for forbidden in ["Delete", "Remove", "Clean", "Locate"] {
-                assert!(
-                    !texts.iter().any(|(t, _, _)| t == forbidden),
-                    "unexpected row action control '{forbidden}' in Cleanup view ({mode:?})"
-                );
+            // 3. Itemised confirmation modal: YELLOW bytes NEVER enter modal reclaimable total
+            st.pending_confirmation = Some(PendingConfirmation::CleanLocations(vec![
+                CleanupConfirmItem {
+                    owner: "NVIDIA Graphics Driver".into(),
+                    app_id: Some("reg:nvidia".into()),
+                    path: r"C:\ProgramData\NVIDIA Corporation\Downloader".into(),
+                    bytes: GIB,
+                    class: CacheZoneClass::Green,
+                    reason: "NVIDIA driver download leftovers".into(),
+                },
+                CleanupConfirmItem {
+                    owner: "Discord".into(),
+                    app_id: Some("reg:discord".into()),
+                    path: r"C:\Users\Win\AppData\Roaming\discord\Cache".into(),
+                    bytes: 8 * GIB,
+                    class: CacheZoneClass::Yellow,
+                    reason: "Discord HTTP and media cache".into(),
+                },
+            ]));
+            // Frame 1 runs egui::Area's initial sizing pass; frame 2 paints the visible modal.
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 960.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui_with_cleanup_context(
+                        c,
+                        &mut st,
+                        &cfg,
+                        Some(&report),
+                        false,
+                        &BTreeSet::new(),
+                        None,
+                        r"C:\Windows",
+                        &cleanup_ctx,
+                        &mut |_| {},
+                    );
+                },
+            );
+            let modal_out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 960.0))),
+                    ..Default::default()
+                },
+                |c| {
+                    draw_app_ui_with_cleanup_context(
+                        c,
+                        &mut st,
+                        &cfg,
+                        Some(&report),
+                        false,
+                        &BTreeSet::new(),
+                        None,
+                        r"C:\Windows",
+                        &cleanup_ctx,
+                        &mut |_| {},
+                    );
+                },
+            );
+            let mut modal_texts = Vec::new();
+            for cs in &modal_out.shapes {
+                collect_texts_with_pos(&cs.shape, &mut modal_texts);
             }
+            assert!(
+                modal_texts
+                    .iter()
+                    .any(|(t, _, col)| t == "Estimated reclaimable (GREEN only): 1.00 GB" && *col == pal.status_green),
+                "modal must show GREEN-only reclaimable total ({mode:?})"
+            );
+            assert!(
+                modal_texts
+                    .iter()
+                    .any(|(t, _, col)| t == "Self-rebuilding (YELLOW, excluded from reclaimable): 8.00 GB" && *col == pal.status_amber),
+                "modal must show YELLOW separate total ({mode:?})"
+            );
+            assert!(
+                !modal_texts.iter().any(|(t, _, _)| t.contains("9.00 GB")),
+                "YELLOW bytes must never enter modal reclaimable total ({mode:?})"
+            );
+            assert!(
+                modal_texts
+                    .iter()
+                    .any(|(t, _, col)| t.contains("Regrow warning: Discord HTTP and media cache") && *col == pal.status_amber)
+            );
+            assert!(
+                modal_texts
+                    .iter()
+                    .any(|(t, _, col)| t == "Delete contents" && *col == pal.status_red),
+                "destructive confirm button must keep DangerOutline ({mode:?})"
+            );
+            st.pending_confirmation = None;
         }
     }
 }

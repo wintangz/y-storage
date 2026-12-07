@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use y_core::cache_zones::{
-    CacheZoneCatalog, EMBEDDED_CACHE_ZONES, aggregate_cleanup, classify_report_cache_zones,
+    CacheZoneCatalog, CleanupLog, CleanupLogEntry, CleanupOutcome, EMBEDDED_CACHE_ZONES,
+    aggregate_cleanup, apply_cleaned_location_measurement, classify_report_cache_zones,
     classify_report_cache_zones_with_catalog,
 };
 use y_core::model::{
@@ -490,4 +491,189 @@ reason = "Test custom"
     assert_eq!(report.cache_zones_source, "custom-test");
     assert_eq!(report.apps[0].items[0].cache_class, None);
     assert_eq!(report.your_files[0].cache_class, Some(CacheZoneClass::Yellow));
+}
+
+#[test]
+fn detailed_classifier_reports_exact_segment_count_and_log_roundtrips_atomically() {
+    let cat = CacheZoneCatalog::embedded();
+    let m = cat
+        .classify_path_detailed(r"C:\Users\Win\AppData\Local\Temp\Sub")
+        .expect("Temp should classify");
+    assert_eq!(m.class, CacheZoneClass::Green);
+    assert_eq!(m.matched_segment_count, 3);
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "y_storage_cleanup_log_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let log_path = tmp_dir.join("cleanup_log.json");
+
+    let mut log = CleanupLog::default();
+    log.append(CleanupLogEntry {
+        timestamp_unix: 1_795_800_000,
+        timestamp_display: "2026-12-07 18:10:00".into(),
+        owner: "Shared & system caches".into(),
+        path: r"C:\Users\Win\AppData\Local\SquirrelTemp".into(),
+        class: CacheZoneClass::Green,
+        bytes_before: 32_064,
+        bytes_freed: 32_064,
+        skipped_files: 0,
+        outcome: CleanupOutcome::Cleaned,
+    });
+    log.append(CleanupLogEntry {
+        timestamp_unix: 1_795_800_010,
+        timestamp_display: "2026-12-07 18:10:10".into(),
+        owner: "Discord".into(),
+        path: r"C:\Users\Win\AppData\Roaming\discord\Cache".into(),
+        class: CacheZoneClass::Yellow,
+        bytes_before: 500_000,
+        bytes_freed: 0,
+        skipped_files: 0,
+        outcome: CleanupOutcome::Refused {
+            reason: "Discord is running — close it to clean".into(),
+        },
+    });
+    log.save_atomic(&log_path).unwrap();
+
+    let reloaded = CleanupLog::load_or_default(&log_path);
+    assert_eq!(reloaded, log);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn in_place_clean_merge_updates_app_pool_and_reconciliation_to_zero_diff() {
+    let mut report = ScanReport {
+        scan_timestamp_unix: 2000,
+        scan_timestamp_display: "2026-12-07 18:15:00".into(),
+        duration_ms: 100,
+        drives: vec![DriveInfo {
+            letter: 'C',
+            root: r"C:\".into(),
+            total_bytes: 100_000_000,
+            free_bytes: 70_000_000,
+            used_bytes: 30_000_000,
+            is_system_drive: true,
+            full_walk_enabled: true,
+            exclusions: vec![],
+            last_scanned_unix: Some(2000),
+            last_scanned_display: Some("2026-12-07 18:15:00".into()),
+        }],
+        registry_stats: RegistryDiscoveryStats {
+            raw_display_name_entries: 1,
+            raw_with_install_location: 1,
+            canonical_apps: 1,
+            canonical_with_direct_install_location: 1,
+            canonical_with_inferred_install_location: 0,
+        },
+        apps: vec![AttributedApp {
+            id: "reg:nvidia".into(),
+            display_name: "NVIDIA Graphics Driver".into(),
+            publishers: vec!["NVIDIA".into()],
+            install_location: None,
+            total_bytes: 15_000_000,
+            previous_bytes: Some(10_000_000),
+            growth: GrowthDelta::Changed(5_000_000),
+            per_drive_growth: BTreeMap::from([('C', GrowthDelta::Changed(5_000_000))]),
+            no_touch: None,
+            bases: vec![AttributionBasis::Token],
+            items: vec![
+                BreakdownItem {
+                    path: r"C:\ProgramData\NVIDIA Corporation\Downloader".into(),
+                    bytes: 10_000_000,
+                    zone: Some(ZoneKind::Green),
+                    qualifier: None,
+                    basis: Some(AttributionBasis::Token),
+                    basis_detail: None,
+                    no_touch: None,
+                    drive_letter: 'C',
+                    cache_class: Some(CacheZoneClass::Green),
+                    cache_reason: Some("leftovers".into()),
+                },
+                BreakdownItem {
+                    path: r"C:\Program Files\NVIDIA Corporation\Driver".into(),
+                    bytes: 5_000_000,
+                    zone: Some(ZoneKind::Body),
+                    qualifier: None,
+                    basis: Some(AttributionBasis::InstallLocation),
+                    basis_detail: None,
+                    no_touch: None,
+                    drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
+                },
+            ],
+            carved_out_apps: vec![],
+            dependencies: vec![],
+            display_icon: None,
+            icon_rgba: None,
+            category: AppCategory::Utilities,
+            category_basis: String::new(),
+        }],
+        shared_caches: vec![BreakdownItem {
+            path: r"C:\Users\Win\AppData\Local\SquirrelTemp".into(),
+            bytes: 2_000_000,
+            zone: Some(ZoneKind::Green),
+            qualifier: None,
+            basis: None,
+            basis_detail: None,
+            no_touch: None,
+            drive_letter: 'C',
+            cache_class: Some(CacheZoneClass::Green),
+            cache_reason: Some("temp".into()),
+        }],
+        shared_caches_total_bytes: 2_000_000,
+        your_files: vec![],
+        your_files_total_bytes: 0,
+        windows_system: vec![SystemDriveBreakdown {
+            drive_letter: 'C',
+            root_files: vec![],
+            os_folders: vec![],
+            remainder_bytes: 13_000_000,
+            hardlink_overlap_bytes: 0,
+            total_bytes: 13_000_000,
+            scanned_non_system_bytes: 17_000_000,
+            drive_used_bytes: 30_000_000,
+            drive_free_bytes: 70_000_000,
+            drive_total_bytes: 100_000_000,
+        }],
+        windows_system_total_bytes: 13_000_000,
+        unattributed: vec![],
+        unattributed_total_bytes: 0,
+        reverse_dependencies: vec![],
+        installed_registry_names: vec![],
+        catalog_source: "embedded".into(),
+        cache_zones_source: "embedded".into(),
+        warnings: vec![],
+        applied_containers: None,
+        applied_zones: None,
+        evidence_curated_conflicts: vec![],
+    };
+
+    assert!(apply_cleaned_location_measurement(
+        &mut report,
+        r"C:\ProgramData\NVIDIA Corporation\Downloader",
+        0,
+        Some(('C', 100_000_000, 80_000_000, 20_000_000)),
+    ));
+    assert_eq!(report.apps[0].total_bytes, 5_000_000);
+    assert_eq!(report.apps[0].growth, GrowthDelta::Changed(-5_000_000));
+    assert_eq!(
+        report.apps[0].per_drive_growth.get(&'C'),
+        Some(&GrowthDelta::Changed(-5_000_000))
+    );
+    assert!(apply_cleaned_location_measurement(
+        &mut report,
+        r"C:\Users\Win\AppData\Local\SquirrelTemp",
+        0,
+        Some(('C', 100_000_000, 82_000_000, 18_000_000)),
+    ));
+    assert_eq!(report.shared_caches_total_bytes, 0);
+
+    let sys = &report.windows_system[0];
+    let apps_c = report.total_apps_bytes_on_drive('C');
+    let caches_c = report.total_shared_caches_on_drive('C');
+    let total_accounted = apps_c + caches_c + sys.total_bytes + sys.drive_free_bytes - sys.hardlink_overlap_bytes;
+    assert_eq!(total_accounted, sys.drive_total_bytes);
 }

@@ -82,7 +82,7 @@ impl ProgressCounters {
     }
 }
 
-fn prepare_search_pattern(dir_path: &str) -> Vec<u16> {
+pub(crate) fn prepare_search_pattern(dir_path: &str) -> Vec<u16> {
     let trimmed = dir_path.trim_end_matches('\\');
     let pat = if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
         format!("{trimmed}\\*")
@@ -94,7 +94,7 @@ fn prepare_search_pattern(dir_path: &str) -> Vec<u16> {
     to_wide_null(&pat)
 }
 
-fn prepare_file_path_wide(file_path: &str) -> Vec<u16> {
+pub(crate) fn prepare_file_path_wide(file_path: &str) -> Vec<u16> {
     if file_path.len() >= 240 && !file_path.starts_with("\\\\?\\") {
         to_wide_null(&format!("\\\\?\\{file_path}"))
     } else {
@@ -102,7 +102,7 @@ fn prepare_file_path_wide(file_path: &str) -> Vec<u16> {
     }
 }
 
-fn join_child_path(parent: &str, name: &str) -> String {
+pub(crate) fn join_child_path(parent: &str, name: &str) -> String {
     let trimmed = parent.trim_end_matches('\\');
     if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
         format!("{trimmed}\\{name}")
@@ -111,7 +111,7 @@ fn join_child_path(parent: &str, name: &str) -> String {
     }
 }
 
-fn file_size_from_find_data(full_path: &str, fd: &WIN32_FIND_DATAW) -> u64 {
+pub(crate) fn file_size_from_find_data(full_path: &str, fd: &WIN32_FIND_DATAW) -> u64 {
     let attrs = fd.dwFileAttributes;
     if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
         let tag = fd.dwReserved0;
@@ -176,6 +176,15 @@ fn is_excluded_path(
         }
     }
     false
+}
+
+/// Measures the current byte size of `dir_path` using the scanner's exact subtree sizing machinery
+/// (Win32 `FindFirstFileExW`, reparse-point skip, sparse/offline compressed sizing).
+#[must_use]
+pub fn measure_directory_bytes(dir_path: &str) -> u64 {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let progress = ProgressCounters::new(cancel);
+    sum_subtree_bytes_iterative(dir_path, &[], "", &progress)
 }
 
 /// Fast iterative subtree byte counter for directories below container-retention depth.

@@ -1,5 +1,6 @@
 pub mod app_paths;
 pub mod authenticode;
+pub mod cleaner;
 pub mod dep_scan;
 pub mod icons;
 pub mod paths;

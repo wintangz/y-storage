@@ -44,11 +44,11 @@ use y_platform_windows::scanner::{execute_scan_with_history, execute_scan_with_p
 use crate::gpu_renderer::{GpuAdapterSummary, GpuOffscreenRenderer};
 use crate::png::save_bgra_u32_as_png;
 use crate::ui::{
-    ActiveView, StorageUiState, configure_fonts_and_theme_with, draw_app_ui,
+    ActiveView, CleanupConfirmItem, StorageUiState, configure_fonts_and_theme_with, draw_app_ui,
 };
 use crate::win32_host::{
-    AppController, dpi_to_ppp, run_gui_app, run_perf_benchmark, run_titlebar_capture,
-    show_fatal_error_dialog,
+    AppController, dpi_to_ppp, execute_confirmed_clean_batch, run_gui_app, run_perf_benchmark,
+    run_titlebar_capture, show_fatal_error_dialog,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -70,6 +70,7 @@ struct GuiSmokeReport {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut scan_cli_out: Option<PathBuf> = None;
+    let mut clean_classified_path: Option<String> = None;
     let mut ephemeral = false;
     let mut scan_all_drives = false;
     let mut smoke_gui_ms: Option<u64> = None;
@@ -108,6 +109,12 @@ fn main() {
             "--scan-cli" => {
                 if i + 1 < args.len() {
                     scan_cli_out = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                }
+            }
+            "--clean-classified-location" => {
+                if i + 1 < args.len() {
+                    clean_classified_path = Some(args[i + 1].clone());
                     i += 1;
                 }
             }
@@ -348,6 +355,42 @@ fn main() {
 
     if let Some(out_path) = scan_cli_out {
         run_cli_scan(&out_path, ephemeral, scan_all_drives);
+        return;
+    }
+
+    if let Some(target_path) = clean_classified_path {
+        let mut controller = AppController::load_initial();
+        let Some(ref rep) = controller.report else {
+            eprintln!("clean-classified-location failed: no cached report at {}", controller.last_scan_path.display());
+            std::process::exit(1);
+        };
+        let target_key = y_core::discovery::normalize_path_key(&target_path);
+        let summary = y_core::cache_zones::aggregate_cleanup(rep);
+        let matched = summary
+            .green_rows
+            .iter()
+            .chain(summary.yellow_rows.iter())
+            .find(|r| y_core::discovery::normalize_path_key(&r.path) == target_key)
+            .cloned();
+        let Some(row) = matched else {
+            eprintln!("clean-classified-location failed: '{target_path}' is not classified in the current report");
+            std::process::exit(1);
+        };
+        let entries = execute_confirmed_clean_batch(
+            &mut controller,
+            &[CleanupConfirmItem::from_row(&row)],
+        );
+        let after_bytes = y_platform_windows::scanner::measure_directory_bytes(&row.path);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "path": row.path,
+                "after_bytes": after_bytes,
+                "log_path": controller.cleanup_log_path,
+                "entries": entries,
+            }))
+            .unwrap_or_default()
+        );
         return;
     }
 

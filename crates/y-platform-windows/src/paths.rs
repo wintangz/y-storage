@@ -195,6 +195,67 @@ pub fn current_local_timestamp() -> (u64, String) {
 }
 
 #[must_use]
+pub fn query_drive_space(drive_letter: char) -> Option<(u64, u64, u64)> {
+    let root = format!("{}:\\", drive_letter.to_ascii_uppercase());
+    let root_w = to_wide_null(&root);
+    let mut free_avail: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut total_free: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            root_w.as_ptr(),
+            &mut free_avail,
+            &mut total_bytes,
+            &mut total_free,
+        )
+    };
+    if ok == 0 {
+        None
+    } else {
+        Some((total_bytes, total_free, total_bytes.saturating_sub(total_free)))
+    }
+}
+
+/// Returns normalized paths for user profile roots and `Users` directories that must never be cleaned.
+#[must_use]
+pub fn collect_profile_roots() -> Vec<String> {
+    let mut roots = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |raw: &str| {
+        let key = normalize_path_key(raw);
+        if !key.is_empty() && seen.insert(key.clone()) {
+            roots.push(key);
+        }
+    };
+    if let Some(up) = std::env::var_os("USERPROFILE") {
+        push(&up.to_string_lossy());
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let p = Path::new(&local);
+        if let Some(profile) = p.parent().and_then(Path::parent) {
+            push(&profile.to_string_lossy());
+        }
+    }
+    for drv in enumerate_fixed_drives()
+        .into_iter()
+        .filter(|d| d.is_system_drive)
+    {
+        let users_dir = format!("{}Users", drv.root);
+        push(&users_dir);
+        if let Ok(rd) = std::fs::read_dir(&users_dir) {
+            for ent in rd.flatten() {
+                if let Ok(ft) = ent.file_type() {
+                    if ft.is_dir() && !ft.is_symlink() {
+                        push(&ent.path().to_string_lossy());
+                    }
+                }
+            }
+        }
+    }
+    roots
+}
+
+#[must_use]
 pub fn has_game_manifest_dir(dir: &str) -> bool {
     let p = std::path::Path::new(dir);
     if p.join(".egstore").is_dir() {

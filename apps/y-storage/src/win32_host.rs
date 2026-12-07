@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
@@ -38,19 +38,31 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use y_core::cache::{FolderSizeCache, default_last_scan_path, load_last_scan, save_last_scan_atomic};
+use y_core::cache_zones::{
+    CleanupLog, CleanupLogEntry, CleanupOutcome, apply_cleaned_location_measurement,
+};
 use y_core::config::{AppConfig, ThemeMode, WindowPlacementConfig};
+use y_core::discovery::path_drive_letter;
 use y_core::history::{ScanHistory, ScanScopeKind};
 use y_core::model::ScanReport;
-use y_platform_windows::paths::{enumerate_fixed_drives, get_windows_directory};
+use y_platform_windows::cleaner::{
+    CleanTarget, clean_classified_location, compute_blocked_cleanup_paths,
+    enumerate_running_process_exes, match_running_owner_exe, owner_exe_set_for_app,
+};
+use y_platform_windows::paths::{
+    current_local_timestamp, enumerate_fixed_drives, get_windows_directory, query_drive_space,
+};
 use y_platform_windows::scanner::{
     ScanProgressSnapshot, execute_scan_with_history, execute_single_drive_rescan,
+    measure_directory_bytes,
 };
 
 use crate::gpu_renderer::{GpuAdapterSummary, GpuPaintStats, GpuWindowRenderer};
 use crate::theme::{CLEAR_BG_DARK_RGB, CLEAR_BG_LIGHT_RGB};
 use crate::ui::{
-    RulebookBrowseTarget, StorageUiState, UiAction, configure_fonts_and_theme,
-    configure_fonts_and_theme_with, draw_app_ui_with_drive_busy,
+    ActiveView, CleanupConfirmItem, CleanupUiContext, RulebookBrowseTarget, StorageUiState,
+    UiAction, configure_fonts_and_theme, configure_fonts_and_theme_with,
+    draw_app_ui_with_cleanup_context,
 };
 
 const WM_APP_SCAN_UPDATE: u32 = 0x8000 + 10;
@@ -103,10 +115,15 @@ pub struct AppController {
     pub history_path: std::path::PathBuf,
     pub cache: FolderSizeCache,
     pub cache_path: std::path::PathBuf,
+    pub cleanup_log: CleanupLog,
+    pub cleanup_log_path: std::path::PathBuf,
     pub last_scan_path: std::path::PathBuf,
     pub report: Option<Arc<ScanReport>>,
     pub scanning: bool,
+    pub cleaning: bool,
     pub rescanning_drives: BTreeSet<char>,
+    pub running_process_exes: Vec<String>,
+    pub blocked_cleanup_paths: HashMap<String, String>,
     pub progress: Option<ScanProgressSnapshot>,
     pub system_windows_dir: String,
     pub hwnd: usize,
@@ -120,11 +137,13 @@ impl AppController {
         let config_path = AppConfig::default_path();
         let history_path = ScanHistory::default_path();
         let cache_path = FolderSizeCache::default_path();
+        let cleanup_log_path = CleanupLog::default_path();
         let last_scan_path = default_last_scan_path();
 
         let config = AppConfig::load_or_default(&config_path, &drives, &sys_win);
         let history = ScanHistory::load_or_default(&history_path);
         let cache = FolderSizeCache::load_or_default(&cache_path);
+        let cleanup_log = CleanupLog::load_or_default(&cleanup_log_path);
         let mut report = load_last_scan(&last_scan_path);
         if let Some(ref mut rep) = report {
             let mut updated = false;
@@ -155,23 +174,200 @@ impl AppController {
             }
         }
 
-        Self {
+        let report_arc = report.map(Arc::new);
+        let mut ctrl = Self {
             config,
             config_path,
             history,
             history_path,
             cache,
             cache_path,
+            cleanup_log,
+            cleanup_log_path,
             last_scan_path,
-            report: report.map(Arc::new),
+            report: report_arc,
             scanning: false,
+            cleaning: false,
             rescanning_drives: BTreeSet::new(),
+            running_process_exes: Vec::new(),
+            blocked_cleanup_paths: HashMap::new(),
             progress: None,
             system_windows_dir: sys_win,
             hwnd: 0,
             gpu_adapter: None,
+        };
+        refresh_running_owner_blocks(&mut ctrl);
+        ctrl
+    }
+}
+
+pub fn refresh_running_owner_blocks(controller: &mut AppController) {
+    let running = enumerate_running_process_exes();
+    let blocked = controller
+        .report
+        .as_deref()
+        .map(|rep| compute_blocked_cleanup_paths(rep, &running))
+        .unwrap_or_default();
+    controller.running_process_exes = running;
+    controller.blocked_cleanup_paths = blocked;
+}
+
+struct BatchCleanOutcome {
+    entries: Vec<CleanupLogEntry>,
+    updated_sizes: Vec<(String, u64, Option<(char, u64, u64, u64)>)>,
+}
+
+fn run_clean_batch_io(
+    report: Option<&ScanReport>,
+    items: &[CleanupConfirmItem],
+) -> BatchCleanOutcome {
+    let running = enumerate_running_process_exes();
+    let mut entries = Vec::with_capacity(items.len());
+    let mut updated_sizes = Vec::new();
+
+    for item in items {
+        let live_before = measure_directory_bytes(&item.path);
+        let bytes_before = if live_before > 0 {
+            live_before
+        } else {
+            item.bytes
+        };
+
+        let owner_running = item
+            .app_id
+            .as_deref()
+            .and_then(|aid| report.and_then(|r| r.apps.iter().find(|a| a.id == aid)))
+            .is_some_and(|app| {
+                let exe_set = owner_exe_set_for_app(app);
+                match_running_owner_exe(&running, &exe_set).is_some()
+            });
+
+        if owner_running {
+            let (ts_unix, ts_display) = current_local_timestamp();
+            entries.push(CleanupLogEntry {
+                timestamp_unix: ts_unix,
+                timestamp_display: ts_display,
+                owner: item.owner.clone(),
+                path: item.path.clone(),
+                class: item.class,
+                bytes_before,
+                bytes_freed: 0,
+                skipped_files: 0,
+                outcome: CleanupOutcome::Refused {
+                    reason: format!("{} is running — close it to clean", item.owner),
+                },
+            });
+            continue;
+        }
+
+        let exec_res = clean_classified_location(&CleanTarget {
+            path: item.path.clone(),
+            class: item.class,
+            reason: item.reason.clone(),
+        });
+        let outcome = exec_res.to_outcome();
+        let (ts_unix, ts_display) = current_local_timestamp();
+        let (bytes_freed, skipped_files) = if exec_res.refused.is_none() {
+            let new_bytes = measure_directory_bytes(&item.path);
+            let drive_space = path_drive_letter(&item.path)
+                .and_then(|dl| query_drive_space(dl).map(|(t, f, u)| (dl, t, f, u)));
+            updated_sizes.push((item.path.clone(), new_bytes, drive_space));
+            (exec_res.bytes_removed, exec_res.skipped_files)
+        } else {
+            (0, 0)
+        };
+
+        entries.push(CleanupLogEntry {
+            timestamp_unix: ts_unix,
+            timestamp_display: ts_display,
+            owner: item.owner.clone(),
+            path: item.path.clone(),
+            class: item.class,
+            bytes_before,
+            bytes_freed,
+            skipped_files,
+            outcome,
+        });
+    }
+
+    BatchCleanOutcome {
+        entries,
+        updated_sizes,
+    }
+}
+
+fn apply_batch_clean_to_controller(
+    controller: &mut AppController,
+    outcome: BatchCleanOutcome,
+) -> Vec<CleanupLogEntry> {
+    if !outcome.updated_sizes.is_empty() {
+        if let Some(rep_arc) = controller.report.take() {
+            let mut rep = (*rep_arc).clone();
+            let mut changed = false;
+            for (path, new_bytes, drive_space) in &outcome.updated_sizes {
+                if apply_cleaned_location_measurement(&mut rep, path, *new_bytes, *drive_space) {
+                    changed = true;
+                }
+            }
+            if changed {
+                controller.cache.update_from_report(&rep);
+                let _ = controller.cache.save_atomic(&controller.cache_path);
+                let _ = save_last_scan_atomic(&controller.last_scan_path, &rep);
+            }
+            controller.report = Some(Arc::new(rep));
         }
     }
+
+    for entry in &outcome.entries {
+        controller.cleanup_log.append(entry.clone());
+    }
+    let _ = controller
+        .cleanup_log
+        .save_atomic(&controller.cleanup_log_path);
+    refresh_running_owner_blocks(controller);
+    outcome.entries
+}
+
+/// Runs confirmed cleanup on the production code path (clean -> re-measure -> merge -> persist log).
+pub fn execute_confirmed_clean_batch(
+    controller: &mut AppController,
+    items: &[CleanupConfirmItem],
+) -> Vec<CleanupLogEntry> {
+    let report_snap = controller.report.clone();
+    let batch_outcome = run_clean_batch_io(report_snap.as_deref(), items);
+    apply_batch_clean_to_controller(controller, batch_outcome)
+}
+
+fn trigger_background_clean(
+    controller: Arc<Mutex<AppController>>,
+    items: Vec<CleanupConfirmItem>,
+) {
+    if items.is_empty() {
+        return;
+    }
+    let (report_snap, hwnd_usize) = {
+        let mut g = controller.lock().unwrap();
+        if g.scanning || g.cleaning || !g.rescanning_drives.is_empty() {
+            return;
+        }
+        g.cleaning = true;
+        (g.report.clone(), g.hwnd)
+    };
+    if hwnd_usize != 0 {
+        unsafe { PostMessageW(hwnd_usize as HWND, WM_APP_SCAN_UPDATE, 0, 0) };
+    }
+
+    std::thread::spawn(move || {
+        let outcome = run_clean_batch_io(report_snap.as_deref(), &items);
+        let mut g = controller.lock().unwrap();
+        apply_batch_clean_to_controller(&mut g, outcome);
+        g.cleaning = false;
+        let hwnd_done = g.hwnd;
+        drop(g);
+        if hwnd_done != 0 {
+            unsafe { PostMessageW(hwnd_done as HWND, WM_APP_SCAN_UPDATE, 0, 0) };
+        }
+    });
 }
 
 pub fn show_fatal_error_dialog(title: &str, message: &str) {
@@ -980,13 +1176,26 @@ unsafe extern "system" fn wnd_proc(
                     .native_pixels_per_point = Some(ppp);
 
                 let t_lock_start = Instant::now();
-                let (config_snap, report_snap, scanning, busy_drives, progress_snap, sys_win) = {
+                let (
+                    config_snap,
+                    report_snap,
+                    scanning,
+                    cleaning,
+                    busy_drives,
+                    cleanup_log_snap,
+                    blocked_owners_snap,
+                    progress_snap,
+                    sys_win,
+                ) = {
                     let g = st.controller.lock().unwrap();
                     (
                         g.config.clone(),
                         g.report.clone(),
                         g.scanning,
+                        g.cleaning,
                         g.rescanning_drives.clone(),
+                        g.cleanup_log.entries.clone(),
+                        g.blocked_cleanup_paths.clone(),
                         g.progress.clone(),
                         g.system_windows_dir.clone(),
                     )
@@ -1001,8 +1210,13 @@ unsafe extern "system" fn wnd_proc(
                 let t_egui_start = Instant::now();
                 let mut actions: Vec<UiAction> = Vec::new();
                 let ui_state = &mut st.ui_state;
+                let cleanup_ctx = CleanupUiContext {
+                    cleanup_log: &cleanup_log_snap,
+                    blocked_owners: &blocked_owners_snap,
+                    cleaning,
+                };
                 let full_out = st.egui_ctx.run(raw, |ctx| {
-                    draw_app_ui_with_drive_busy(
+                    draw_app_ui_with_cleanup_context(
                         ctx,
                         ui_state,
                         &config_snap,
@@ -1011,6 +1225,7 @@ unsafe extern "system" fn wnd_proc(
                         &busy_drives,
                         progress_snap.as_ref(),
                         &sys_win,
+                        &cleanup_ctx,
                         &mut |act| actions.push(act),
                     );
                 });
@@ -1201,6 +1416,18 @@ unsafe extern "system" fn wnd_proc(
                                 unsafe { PostMessageW(hwnd, WM_APP_BROWSE_FOLDER, 0, 0) };
                             }
                         }
+                        UiAction::CleanLocations(items) => {
+                            if !st.smoke_mode {
+                                trigger_background_clean(Arc::clone(&st.controller), items);
+                            }
+                        }
+                        UiAction::RefreshRunningProcesses => {
+                            let mut g = st.controller.lock().unwrap();
+                            refresh_running_owner_blocks(&mut g);
+                            drop(g);
+                            st.needs_redraw = true;
+                            unsafe { PostMessageW(hwnd, WM_APP_FOLLOWUP_PAINT, 0, 0) };
+                        }
                     }
                 }
             }
@@ -1210,6 +1437,10 @@ unsafe extern "system" fn wnd_proc(
         WM_SETFOCUS_MSG => {
             let st = unsafe { &mut *state_ptr };
             st.window_focused = true;
+            if st.ui_state.active_view == ActiveView::Cleanup {
+                let mut g = st.controller.lock().unwrap();
+                refresh_running_owner_blocks(&mut g);
+            }
             st.needs_redraw = true;
             unsafe { InvalidateRect(hwnd, null(), 0) };
             0
