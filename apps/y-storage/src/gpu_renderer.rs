@@ -690,4 +690,482 @@ mod tests {
             assert_eq!(fb[by * pw as usize + bx], pack_rgb(pal.bg));
         }
     }
+
+    #[test]
+    fn ledger_scroll_has_no_white_band_overlay_and_clips_strictly_at_footer() {
+        use crate::ui::{
+            CleanupUiContext, StorageUiState, configure_fonts_and_theme_with,
+            draw_app_ui_with_cleanup_context,
+        };
+        use std::collections::BTreeSet;
+        use y_core::config::AppConfig;
+        use y_core::model::{
+            AppCategory, AttributionBasis, AttributedApp, BreakdownItem, DriveInfo, GrowthDelta,
+            RegistryDiscoveryStats, ScanReport, SystemDriveBreakdown, ZoneKind,
+        };
+
+        let mut apps = Vec::with_capacity(60);
+        for i in 0..60 {
+            let bytes = 5_000_000_000_u64 - (i as u64) * 50_000_000;
+            apps.push(AttributedApp {
+                id: format!("reg:scrollapp_{i:02}"),
+                display_name: format!("Standalone Utility {i:02}"),
+                publishers: vec![format!("Vendor{i:02} Corp")],
+                install_location: Some(format!(r"C:\Apps\Vendor{i:02}\Tool{i:02}")),
+                total_bytes: bytes,
+                previous_bytes: None,
+                growth: GrowthDelta::NoBaseline,
+                per_drive_growth: Default::default(),
+                no_touch: None,
+                bases: vec![AttributionBasis::ExactName],
+                items: vec![BreakdownItem {
+                    path: format!(r"C:\Apps\Vendor{i:02}\Tool{i:02}"),
+                    bytes,
+                    zone: Some(ZoneKind::Body),
+                    qualifier: None,
+                    basis: Some(AttributionBasis::ExactName),
+                    basis_detail: None,
+                    no_touch: None,
+                    drive_letter: 'C',
+                    cache_class: None,
+                    cache_reason: None,
+                }],
+                carved_out_apps: vec![],
+                dependencies: vec![],
+                display_icon: None,
+                icon_rgba: None,
+                category: AppCategory::Utilities,
+                category_basis: "test".into(),
+            });
+        }
+        let report = ScanReport {
+            scan_timestamp_unix: 4_000,
+            scan_timestamp_display: "2026-12-07 19:00:00".into(),
+            duration_ms: 500,
+            drives: vec![DriveInfo {
+                letter: 'C',
+                root: r"C:\".into(),
+                total_bytes: 500_000_000_000,
+                free_bytes: 200_000_000_000,
+                used_bytes: 300_000_000_000,
+                is_system_drive: true,
+                full_walk_enabled: true,
+                exclusions: vec![r"C:\Windows".into()],
+                last_scanned_unix: Some(4_000),
+                last_scanned_display: Some("2026-12-07 19:00:00".into()),
+            }],
+            registry_stats: RegistryDiscoveryStats {
+                raw_display_name_entries: 60,
+                raw_with_install_location: 60,
+                canonical_apps: 60,
+                canonical_with_direct_install_location: 60,
+                canonical_with_inferred_install_location: 0,
+            },
+            apps,
+            shared_caches: vec![],
+            shared_caches_total_bytes: 0,
+            your_files: vec![],
+            your_files_total_bytes: 0,
+            windows_system: vec![SystemDriveBreakdown {
+                drive_letter: 'C',
+                root_files: vec![],
+                os_folders: vec![],
+                remainder_bytes: 200_000_000_000,
+                hardlink_overlap_bytes: 0,
+                total_bytes: 200_000_000_000,
+                scanned_non_system_bytes: 100_000_000_000,
+                drive_used_bytes: 300_000_000_000,
+                drive_free_bytes: 200_000_000_000,
+                drive_total_bytes: 500_000_000_000,
+            }],
+            windows_system_total_bytes: 200_000_000_000,
+            unattributed: vec![],
+            unattributed_total_bytes: 0,
+            reverse_dependencies: vec![],
+            installed_registry_names: vec![],
+            catalog_source: "embedded".into(),
+            cache_zones_source: "embedded".into(),
+            warnings: vec![],
+            applied_containers: None,
+            applied_zones: None,
+            evidence_curated_conflicts: vec![],
+        };
+
+        #[derive(Clone)]
+        struct MeshInfo {
+            bb: Rect,
+            verts: usize,
+            clip_max_y: f32,
+            min_a: u8,
+            max_a: u8,
+        }
+
+        fn inspect_shapes(
+            shapes: &[egui::epaint::ClippedShape],
+            footer_text_info: &mut Option<(f32, String)>,
+            panel_meshes: &mut Vec<MeshInfo>,
+            text_ys: &mut Vec<(f32, f32)>,
+        ) {
+            for cs in shapes {
+                match &cs.shape {
+                    egui::Shape::Text(ts) => {
+                        let r = ts.galley.rect.translate(ts.pos.to_vec2());
+                        let txt = ts.galley.text();
+                        if txt.starts_with("Showing ") {
+                            *footer_text_info = Some((r.min.y, txt.to_owned()));
+                        }
+                        if r.width() > 4.0 && r.height() > 4.0 {
+                            text_ys.push((r.min.y, r.max.y));
+                        }
+                    }
+                    egui::Shape::Mesh(m) => {
+                        let mut bb = Rect::NOTHING;
+                        let mut min_a = 255u8;
+                        let mut max_a = 0u8;
+                        for v in &m.vertices {
+                            bb.extend_with(v.pos);
+                            min_a = min_a.min(v.color.a());
+                            max_a = max_a.max(v.color.a());
+                        }
+                        if bb.is_positive() {
+                            panel_meshes.push(MeshInfo {
+                                bb,
+                                verts: m.vertices.len(),
+                                clip_max_y: cs.clip_rect.max.y,
+                                min_a,
+                                max_a,
+                            });
+                        }
+                    }
+                    egui::Shape::Vec(v) => {
+                        for inner in v {
+                            let wrapped = [egui::epaint::ClippedShape {
+                                clip_rect: cs.clip_rect,
+                                shape: inner.clone(),
+                            }];
+                            inspect_shapes(&wrapped, footer_text_info, panel_meshes, text_ys);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut gpu = GpuOffscreenRenderer::new().expect("hardware DX12 GPU must be available");
+        let ppp = 1.25_f32;
+        let pw = 1275u32;
+        let ph = 900u32;
+        let lw = pw as f32 / ppp;
+        let lh = ph as f32 / ppp;
+
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let mut cfg = AppConfig::default();
+            cfg.theme_mode = mode;
+            let pal = ThemePalette::from_config(mode, cfg.theme_preset, cfg.theme_custom_rgb);
+            let clear_rgb = match mode {
+                ThemeMode::Dark => CLEAR_BG_DARK_RGB,
+                ThemeMode::Light => CLEAR_BG_LIGHT_RGB,
+            };
+            let border_hex = pack_rgb(pal.border);
+            let panel_hex = pack_rgb(pal.panel);
+            let ctx = egui::Context::default();
+            configure_fonts_and_theme_with(&ctx, mode, cfg.theme_preset, cfg.theme_custom_rgb);
+            let mut st = StorageUiState::from_config(&cfg);
+            st.ledger_collapsed = true;
+            let mut elapsed = 0.0_f64;
+
+            let check_step = |st: &mut StorageUiState,
+                              elapsed: &mut f64,
+                              gpu: &mut GpuOffscreenRenderer,
+                              events: Vec<egui::Event>,
+                              label: &str,
+                              render_pixels: bool,
+                              enforce_body_checks: bool| {
+                let mut raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(lw, lh))),
+                    time: Some(*elapsed),
+                    events,
+                    focused: true,
+                    ..Default::default()
+                };
+                raw.viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .native_pixels_per_point = Some(ppp);
+                *elapsed += 0.016;
+
+                let out = ctx.run(raw, |c| {
+                    draw_app_ui_with_cleanup_context(
+                        c,
+                        st,
+                        &cfg,
+                        Some(&report),
+                        false,
+                        &BTreeSet::new(),
+                        None,
+                        r"C:\Windows",
+                        &CleanupUiContext::default(),
+                        &mut |_| {},
+                    );
+                });
+
+                let mut footer_text_info = None;
+                let mut meshes = Vec::new();
+                let mut text_ys = Vec::new();
+                inspect_shapes(&out.shapes, &mut footer_text_info, &mut meshes, &mut text_ys);
+                let (footer_text_y, footer_str) = footer_text_info.expect("footer text present");
+                assert!(
+                    footer_str.starts_with("Showing 1–50 of 60"),
+                    "[{mode:?} {label}] expected 50-row scrollable page, got '{footer_str}'"
+                );
+
+                // Identify the 1 px footer divider line immediately above footer_text_y,
+                // and the 1 px column-header divider line above it.
+                let is_1px_h_line = |m: &MeshInfo| {
+                    m.bb.width() > 300.0 && m.bb.height() >= 0.4 && m.bb.height() <= 1.5
+                };
+                let footer_div_y = meshes
+                    .iter()
+                    .filter(|m| {
+                        is_1px_h_line(m)
+                            && m.bb.max.y <= footer_text_y
+                            && m.bb.min.y >= footer_text_y - 24.0
+                            && m.clip_max_y > footer_text_y
+                    })
+                    .map(|m| m.bb.min.y)
+                    .fold(None::<f32>, |acc, y| Some(acc.map_or(y, |cur| cur.max(y))))
+                    .expect("footer divider rect present");
+                let hdr_div_y = meshes
+                    .iter()
+                    .filter(|m| {
+                        is_1px_h_line(m)
+                            && m.bb.max.y < footer_div_y - 20.0
+                            && m.clip_max_y > footer_text_y
+                    })
+                    .map(|m| m.bb.max.y)
+                    .fold(180.0_f32, f32::max);
+
+                // 1. No translucent overlay gradient mesh may exist above footer_div_y.
+                let fade_overlays: Vec<_> = meshes
+                    .iter()
+                    .filter(|m| {
+                        m.bb.width() > 200.0
+                            && m.min_a < 255
+                            && m.max_a > 0
+                            && m.bb.max.y >= footer_div_y - 30.0
+                            && m.bb.min.y <= footer_div_y + 2.0
+                            && m.verts == 6
+                    })
+                    .collect();
+                assert!(
+                    fade_overlays.is_empty(),
+                    "[{mode:?} {label}] translucent bottom overlay must be removed, found {}",
+                    fade_overlays.len()
+                );
+
+                // 2. Scrolled ledger primitives must clip strictly at or above footer_div_y.
+                for m in &meshes {
+                    if is_1px_h_line(m) && m.clip_max_y < footer_text_y {
+                        assert!(
+                            m.clip_max_y <= footer_div_y + 0.05,
+                            "[{mode:?} {label}] scrolled row primitive leaked past footer_div_y: clip_max_y={:.2} > footer_div_y={:.2}",
+                            m.clip_max_y,
+                            footer_div_y
+                        );
+                    }
+                }
+
+                // 3. No virtualization gap between visible ledger text lines.
+                if enforce_body_checks {
+                    let mut body_rows: Vec<(f32, f32)> = text_ys
+                        .into_iter()
+                        .filter(|(y0, y1)| *y0 >= hdr_div_y && *y1 <= footer_div_y - 1.0)
+                        .collect();
+                    body_rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let mut max_gap = 0.0_f32;
+                    let mut prev_bot = body_rows.first().map_or(hdr_div_y, |r| r.1);
+                    for (y0, y1) in &body_rows {
+                        if *y0 > prev_bot {
+                            max_gap = max_gap.max(*y0 - prev_bot);
+                        }
+                        prev_bot = prev_bot.max(*y1);
+                    }
+                    assert!(
+                        max_gap <= 28.0,
+                        "[{mode:?} {label}] unexpected virtualization gap {max_gap:.1} logical px"
+                    );
+                }
+
+                gpu.apply_textures(&out.textures_delta);
+                if render_pixels {
+                    let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
+                    let fb = gpu
+                        .render_to_bgra_u32(pw, ph, out.pixels_per_point, &clipped, clear_rgb)
+                        .expect("offscreen render");
+
+                    if enforce_body_checks {
+                        let div_py = (footer_div_y * ppp).round() as usize;
+                        let hdr_py = (hdr_div_y * ppp).ceil() as usize;
+                        let y_start = div_py.saturating_sub(45).max(hdr_py + 2);
+                        let y_end = div_py.saturating_sub(1);
+                        let seps_near_footer: Vec<f32> = meshes
+                            .iter()
+                            .filter(|m| {
+                                is_1px_h_line(m)
+                                    && m.bb.min.y >= footer_div_y - 24.0
+                                    && m.bb.max.y <= footer_div_y - 1.0
+                                    && m.clip_max_y < footer_text_y
+                            })
+                            .map(|m| m.bb.min.y)
+                            .collect();
+
+                        let mut max_uniform_panel_run = 0usize;
+                        let mut cur_run = 0usize;
+                        for py in y_start..=y_end {
+                            let mut non_panel_px = 0usize;
+                            let mut clear_px = 0usize;
+                            for px in 140..700 {
+                                let c = fb[py * pw as usize + px];
+                                if c != panel_hex {
+                                    non_panel_px += 1;
+                                }
+                                if c == clear_rgb {
+                                    clear_px += 1;
+                                }
+                            }
+                            assert!(
+                                clear_px < 100,
+                                "[{mode:?} {label}] clear-color horizontal band ({clear_px} px) inside ledger at py={py}"
+                            );
+                            if non_panel_px == 0 {
+                                cur_run += 1;
+                                max_uniform_panel_run = max_uniform_panel_run.max(cur_run);
+                            } else {
+                                cur_run = 0;
+                            }
+                        }
+                        assert!(
+                            (max_uniform_panel_run as f32 / ppp) < 20.0,
+                            "[{mode:?} {label}] unexpected uniform band {:.1} logical px above footer",
+                            max_uniform_panel_run as f32 / ppp
+                        );
+                        // Any row separator inside the bottom 24 px above footer_div_y must remain crisp pal.border.
+                        for sep_y in seps_near_footer {
+                            let sep_py = (sep_y * ppp).floor() as usize;
+                            let found_border = (sep_py.saturating_sub(1)..=(sep_py + 2).min(y_end))
+                                .any(|py| (140..700).all(|px| fb[py * pw as usize + px] == border_hex));
+                            assert!(
+                                found_border,
+                                "[{mode:?} {label}] row separator at y={sep_y:.2} above footer_div_y was washed out"
+                            );
+                        }
+                    }
+                }
+                gpu.free_textures(&out.textures_delta);
+            };
+
+            // Warmup 2 frames so BottomPanel stabilizes cleanly.
+            check_step(
+                &mut st,
+                &mut elapsed,
+                &mut gpu,
+                vec![egui::Event::PointerMoved(Pos2::new(510.0, 420.0))],
+                "warmup1",
+                false,
+                false,
+            );
+            check_step(&mut st, &mut elapsed, &mut gpu, vec![], "warmup2", true, true);
+
+            // Scenario A: single-notch scroll ticks (-2.5) with follow-up repaint frames.
+            for i in 0..12 {
+                check_step(
+                    &mut st,
+                    &mut elapsed,
+                    &mut gpu,
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(510.0, 420.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Line,
+                            delta: Vec2::new(0.0, -2.5),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    &format!("A_wheel_{i}"),
+                    i == 3 || i == 7 || i == 11,
+                    true,
+                );
+                check_step(
+                    &mut st,
+                    &mut elapsed,
+                    &mut gpu,
+                    vec![],
+                    &format!("A_follow_{i}"),
+                    i == 3 || i == 7 || i == 11,
+                    true,
+                );
+            }
+
+            // Scenario B: fast burst wheel ticks (-12.5, -25.0, +12.5).
+            for (i, d) in [(-12.5_f32), -25.0, -25.0, 12.5].into_iter().enumerate() {
+                check_step(
+                    &mut st,
+                    &mut elapsed,
+                    &mut gpu,
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(510.0, 420.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Line,
+                            delta: Vec2::new(0.0, d),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    &format!("B_burst_{i}"),
+                    true,
+                    true,
+                );
+                check_step(
+                    &mut st,
+                    &mut elapsed,
+                    &mut gpu,
+                    vec![],
+                    &format!("B_follow_{i}"),
+                    true,
+                    true,
+                );
+            }
+
+            // Scenario C: expand first app row & fast scroll through it.
+            if let Some(first_id) = report.apps.first().map(|a| a.id.clone()) {
+                st.expanded_apps.insert(first_id);
+            }
+            check_step(&mut st, &mut elapsed, &mut gpu, vec![], "C_expand", true, true);
+            for i in 0..4 {
+                check_step(
+                    &mut st,
+                    &mut elapsed,
+                    &mut gpu,
+                    vec![
+                        egui::Event::PointerMoved(Pos2::new(510.0, 420.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Line,
+                            delta: Vec2::new(0.0, -12.5),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    &format!("C_wheel_{i}"),
+                    true,
+                    true,
+                );
+                check_step(
+                    &mut st,
+                    &mut elapsed,
+                    &mut gpu,
+                    vec![],
+                    &format!("C_follow_{i}"),
+                    true,
+                    true,
+                );
+            }
+        }
+    }
 }

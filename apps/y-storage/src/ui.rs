@@ -1906,38 +1906,6 @@ fn paint_ledger_size_bar(
     paint_solid_px_rect(painter, fill_rect, pal.accent_line);
 }
 
-/// Paints a smooth vertical fade-out gradient overlay at the bottom edge of a scrolling list.
-fn paint_bottom_fade_overlay(painter: &egui::Painter, rect: Rect, surface_bg: Color32) {
-    if rect.width() <= 1.0 || rect.height() <= 1.0 {
-        return;
-    }
-    let top_col = Color32::from_rgba_unmultiplied(surface_bg.r(), surface_bg.g(), surface_bg.b(), 0);
-    let mid_col = Color32::from_rgba_unmultiplied(surface_bg.r(), surface_bg.g(), surface_bg.b(), 145);
-    let bot_col = Color32::from_rgba_unmultiplied(surface_bg.r(), surface_bg.g(), surface_bg.b(), 238);
-    let mid_y = rect.min.y + rect.height() * 0.55;
-    let mut mesh = egui::epaint::Mesh::default();
-    let add_row = |m: &mut egui::epaint::Mesh, y: f32, c: Color32| -> (u32, u32) {
-        let l = m.vertices.len() as u32;
-        m.vertices.push(egui::epaint::Vertex {
-            pos: Pos2::new(rect.min.x, y),
-            uv: egui::epaint::WHITE_UV,
-            color: c,
-        });
-        let r = m.vertices.len() as u32;
-        m.vertices.push(egui::epaint::Vertex {
-            pos: Pos2::new(rect.max.x, y),
-            uv: egui::epaint::WHITE_UV,
-            color: c,
-        });
-        (l, r)
-    };
-    let (l0, r0) = add_row(&mut mesh, rect.min.y, top_col);
-    let (l1, r1) = add_row(&mut mesh, mid_y, mid_col);
-    let (l2, r2) = add_row(&mut mesh, rect.max.y, bot_col);
-    mesh.indices.extend_from_slice(&[l0, r0, l1, l1, r0, r1, l1, r1, l2, l2, r1, r2]);
-    painter.add(egui::Shape::mesh(mesh));
-}
-
 /// Resolves `(fill, border_col, text_color)` under WT_UI_LIBRARY §0 single-hue monochrome ladder.
 fn resolve_button_colors(
     variant: ButtonVariant,
@@ -5781,9 +5749,9 @@ fn draw_main_app_list(
         total_mode_bytes,
         total_attributed_bytes,
     };
-    let mut show_bottom_fade = false;
-
     if body_max_h >= 6.0 {
+        let body_top_y = ui.cursor().min.y;
+        let body_bot_y = body_top_y + body_max_h;
         draw_synced_scroll_area_viewport_with_reset(
             ui,
             "main_app_scroll",
@@ -5795,11 +5763,10 @@ fn draw_main_app_list(
             |ui, viewport| {
                 ui.set_width(panel_w);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                show_bottom_fade = page_shown > 0 && viewport.max.y + 1.5 < total_virtual_h;
 
                 let body_clip = Rect::from_min_max(
-                    Pos2::new(panel_left + inset, ui.clip_rect().min.y),
-                    Pos2::new(panel_left + panel_w - inset, ui.clip_rect().max.y),
+                    Pos2::new(panel_left + inset, body_top_y),
+                    Pos2::new(panel_left + panel_w - inset, body_bot_y),
                 )
                 .intersect(ui.clip_rect());
                 ui.set_clip_rect(body_clip);
@@ -6040,20 +6007,7 @@ fn draw_main_app_list(
                 ),
             );
         }
-        let fade_bottom = footer_div_y.min(inner_panel.max.y);
-        if show_bottom_fade && fade_bottom > hdr_y1 + 30.0 {
-            let fade_rect = Rect::from_min_max(
-                Pos2::new(
-                    inner_panel.min.x,
-                    (fade_bottom - 22.0).max(hdr_y1 + 1.0),
-                ),
-                Pos2::new(
-                    (inner_panel.max.x - 10.0).max(inner_panel.min.x),
-                    fade_bottom,
-                ),
-            );
-            paint_bottom_fade_overlay(ui.painter(), fade_rect, pal.panel);
-        }
+
     }
 }
 
